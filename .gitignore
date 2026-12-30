@@ -39,6 +39,9 @@ CLAUDE.local.md
 *.db-wal
 *.db-shm
 
+# SDD hook runtime telemetry (appended on every tool/session hook)
+.agents/memory/activity_log.jsonl
+
 # Go build & test artifacts
 svcs
 svcs.exe
