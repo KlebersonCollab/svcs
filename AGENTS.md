@@ -218,3 +218,5 @@ When handling complex tasks, use subagents strategically across your active AI a
 6. **Design System Invariance**: Whenever writing UI code, CSS, or frontend components, strictly adhere to tokens, typography, colors, and layout scales defined in `DESIGN.md`. Never invent arbitrary hex codes or uncalibrated styles.
 7. **Constitutional Spec Drift Invariance**: Every production code modification must be explicitly mapped in an active `.specs/features/<id>/tasks.md` and validated by the pre-commit spec drift sensor (`check-spec-drift.js`).
 8. **Knowledge Base Invariance**: Never reintroduce an anti-pattern documented in `.specs/knowledge/anti-patterns/`. Always apply known patterns from `.specs/knowledge/patterns/` when solving recurring domain problems.
+
+More details in AGENTS.override.md
