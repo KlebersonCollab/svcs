@@ -1,11 +1,10 @@
 # Project State & Context
 
 ## 🏁 Session Status
-- **Current Task**: Completed **`feat-23-svcs-edit-hook-gate`** (`PreToolUse` gate on `edit_file`/`write_file` for all 14 SVCS-supported languages requiring an active `Intent Namespace`).
-- **Progress**: All 23 features (`feat-00`–`feat-23`, `feat-13` Zig superseded) complete. `svcs-hook.test.js` (7/7), Go suite, Python SDK (3/3), and SDD integrity pass.
+- **Current Task**: Completed **`feat-28-fix-go-type-sync`** (restored 21 Go files corrupted by `c4ff25f`, fixed `extractGoType` in `internal/parser/go_adapter.go` to preserve `type ` on standalone declarations, and scoped `renderStoreFilesToDisk` in `internal/bridge/sync.go` to changed files in `SemanticDiff`).
+- **Progress**: `feat-00`–`feat-28` (`feat-13` Zig superseded) complete. `.\scripts\svcs-dev.ps1 -Task all` (13/13 Go packages), `svcs-hook.test.js` (7/7), and SDD integrity pass.
 - **Next Steps**:
-  1. Create initial Git commit (`git add` + `git commit`) when ready.
-  2. Run `svcs init` and `svcs serve` to dogfood SVCS on its own repository.
+  1. Dogfood SVCS (`namespace_fork` → `symbol_patch` → `namespace_verify` → `namespace_commit` → `.\.svcs\bin\svcs.exe sync`) on subsequent edits.
 
 ## 💡 Decisions Log
 - **2026-12-29 - Core Language & Storage (ADR-0001)**: Selected Go + `go-tree-sitter` + SQLite (WAL) over Rust or Node.js for fast iteration, single-binary distribution, and reliable local ACID content-addressed storage.

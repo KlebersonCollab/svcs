@@ -33,14 +33,14 @@ type RPCError struct {
 	Data    any    `json:"data,omitempty"`
 }
 
-jsonRPCRequest struct {
+type jsonRPCRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
 	Method  string          `json:"method"`
 	Params  json.RawMessage `json:"params,omitempty"`
 }
 
-jsonRPCResponse struct {
+type jsonRPCResponse struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
 	Result  any             `json:"result,omitempty"`
@@ -48,13 +48,13 @@ jsonRPCResponse struct {
 }
 
 // ServerOptions configures optional MCP Server runtime behavior.
-ServerOptions struct {
+type ServerOptions struct {
 	RepoDir string
 	Plugins map[string]*plugin.Host
 }
 
 // Server dispatches MCP JSON-RPC 2.0 requests over stdio or Streamable HTTP.
-Server struct {
+type Server struct {
 	store      store.Store
 	namespaces *namespace.Manager
 	history    HistoryProvider

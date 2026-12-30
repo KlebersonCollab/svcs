@@ -17,25 +17,25 @@ import (
 )
 
 // HistoryProvider resolves causal history for a symbol or changeset ID.
-HistoryProvider interface {
+type HistoryProvider interface {
 	Why(ctx context.Context, target string) ([]store.ChangeSet, error)
 }
 
 // ToolDefinition describes an MCP tool and its JSON Schema input parameters.
-ToolDefinition struct {
+type ToolDefinition struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
 // ToolContent represents a single content block returned by tools/call.
-ToolContent struct {
+type ToolContent struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
 }
 
 // CallToolResult is the MCP tools/call response payload.
-CallToolResult struct {
+type CallToolResult struct {
 	Content []ToolContent `json:"content"`
 	IsError bool          `json:"isError,omitempty"`
 }

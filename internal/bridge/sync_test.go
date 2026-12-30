@@ -366,3 +366,97 @@ func TestSyncRemovesFilesDeletedInCanonicalSemanticDiff(t *testing.T) {
 		t.Fatalf("expected obsolete.go removed from disk, stat err = %v", err)
 	}
 }
+
+func TestSyncPreservesGoTypeDeclarationsAndScopesToChangedFiles(t *testing.T) {
+	ctx := context.Background()
+	dir := initTestGitRepo(t)
+
+	aPath := filepath.Join(dir, "a.go")
+	bPath := filepath.Join(dir, "b.go")
+	if err := os.WriteFile(aPath, []byte("package main\n\ntype LocalType struct {\n\tV int\n}\n\nfunc Foo() int { return 1 }\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile a.go: %v", err)
+	}
+	if err := os.WriteFile(bPath, []byte("package main\n\ntype Untouched struct {\n\tName string\n}\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile b.go: %v", err)
+	}
+	runGit(t, dir, "add", "a.go", "b.go")
+	runGit(t, dir, "commit", "-m", "add a and b")
+
+	if _, err := bridge.Init(ctx, dir, bridge.InitOptions{RequireGit: true}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	st, err := store.OpenSQLite(ctx, filepath.Join(dir, ".svcs", "svcs.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	aSyms, err := st.ListSymbolsByFile(ctx, "a.go")
+	if err != nil {
+		_ = st.Close()
+		t.Fatalf("ListSymbolsByFile(a.go): %v", err)
+	}
+	var fooSym store.Symbol
+	for _, s := range aSyms {
+		if s.Name == "Foo" {
+			fooSym = s
+			break
+		}
+	}
+	if fooSym.ID == "" {
+		_ = st.Close()
+		t.Fatalf("Foo symbol not found in a.go")
+	}
+	fooSym.Body = "func Foo() int { return 2 }"
+	if _, err := st.UpsertSymbol(ctx, fooSym); err != nil {
+		_ = st.Close()
+		t.Fatalf("UpsertSymbol(Foo): %v", err)
+	}
+
+	// Simulate stale Body in b.go in store; scoped sync must NOT touch b.go on disk.
+	bSyms, err := st.ListSymbolsByFile(ctx, "b.go")
+	if err != nil || len(bSyms) == 0 {
+		_ = st.Close()
+		t.Fatalf("ListSymbolsByFile(b.go): %v", err)
+	}
+	bSyms[0].Body = "// should not be written"
+	if _, err := st.UpsertSymbol(ctx, bSyms[0]); err != nil {
+		_ = st.Close()
+		t.Fatalf("UpsertSymbol(b.go): %v", err)
+	}
+
+	if err := st.SaveChangeSet(ctx, store.ChangeSet{
+		ID:                "cs_scoped_a",
+		Intent:            "Update Foo in a.go",
+		SemanticDiff:      `{"intent_id":"ns-a","changes":[{"symbol_id":"` + fooSym.ID + `","name":"Foo","kind":"function","file_path":"a.go","change_type":"modified"}]}`,
+		VerificationProof: `{"exit_code":0}`,
+	}); err != nil {
+		_ = st.Close()
+		t.Fatalf("SaveChangeSet: %v", err)
+	}
+	_ = st.Close()
+
+	res, err := bridge.Sync(ctx, dir, bridge.SyncOptions{})
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if res.CommittedChangeSets != 1 {
+		t.Fatalf("CommittedChangeSets = %d, want 1", res.CommittedChangeSets)
+	}
+
+	aBytes, err := os.ReadFile(aPath)
+	if err != nil {
+		t.Fatalf("ReadFile a.go: %v", err)
+	}
+	aStr := string(aBytes)
+	if !strings.Contains(aStr, "type LocalType struct") || !strings.Contains(aStr, "return 2") {
+		t.Fatalf("unexpected a.go after sync:\n%s", aStr)
+	}
+
+	bBytes, err := os.ReadFile(bPath)
+	if err != nil {
+		t.Fatalf("ReadFile b.go: %v", err)
+	}
+	if !strings.Contains(string(bBytes), "type Untouched struct") {
+		t.Fatalf("b.go was unexpectedly rewritten:\n%s", string(bBytes))
+	}
+}

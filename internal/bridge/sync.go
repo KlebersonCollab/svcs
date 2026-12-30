@@ -21,12 +21,12 @@ import (
 )
 
 // SyncOptions configures svcs sync behavior.
-SyncOptions struct {
+type SyncOptions struct {
 	AllowUnverified bool
 }
 
 // SyncResult summarizes bidirectional Git synchronization.
-SyncResult struct {
+type SyncResult struct {
 	ReindexedFiles      int
 	CommittedChangeSets int
 	HeadSHA             string
@@ -107,7 +107,7 @@ func Sync(ctx context.Context, repoDir string, opts SyncOptions) (SyncResult, er
 			return SyncResult{}, fmt.Errorf("%w: %s", ErrUnverifiedSync, cs.ID)
 		}
 
-		if err := renderStoreFilesToDisk(ctx, st, dbPath, repoDir); err != nil {
+		if err := renderStoreFilesToDisk(ctx, st, dbPath, repoDir, cs.SemanticDiff); err != nil {
 			return SyncResult{}, err
 		}
 		if err := removeDeletedDiffFiles(ctx, st, cs.SemanticDiff, repoDir); err != nil {
@@ -233,28 +233,30 @@ func isProofVerified(proof string) bool {
 	return false
 }
 
-func renderStoreFilesToDisk(ctx context.Context, st store.Store, dbPath, repoDir string) error {
-	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)", filepath.ToSlash(dbPath))
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-
-	rows, err := db.QueryContext(ctx, `SELECT DISTINCT file_path FROM symbols`)
-	if err != nil {
-		return err
-	}
-	var filePaths []string
-	for rows.Next() {
-		var fp string
-		if err := rows.Scan(&fp); err != nil {
-			_ = rows.Close()
+func renderStoreFilesToDisk(ctx context.Context, st store.Store, dbPath, repoDir, semanticDiff string) error {
+	filePaths := changedFilesFromSemanticDiff(semanticDiff)
+	if len(filePaths) == 0 {
+		dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)", filepath.ToSlash(dbPath))
+		db, err := sql.Open("sqlite", dsn)
+		if err != nil {
 			return err
 		}
-		filePaths = append(filePaths, fp)
+		defer db.Close()
+
+		rows, err := db.QueryContext(ctx, `SELECT DISTINCT file_path FROM symbols`)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var fp string
+			if err := rows.Scan(&fp); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			filePaths = append(filePaths, fp)
+		}
+		_ = rows.Close()
 	}
-	_ = rows.Close()
 
 	for _, rel := range filePaths {
 		syms, err := st.ListSymbolsByFile(ctx, rel)
@@ -380,6 +382,45 @@ func pruneDeletedFile(ctx context.Context, st store.Store, filePath string) (boo
 		}
 	}
 	return true, nil
+}
+
+func changedFilesFromSemanticDiff(semanticDiff string) []string {
+	var raw []string
+	var canonical struct {
+		Changes []struct {
+			FilePath string `json:"file_path"`
+		} `json:"changes"`
+	}
+	if err := json.Unmarshal([]byte(semanticDiff), &canonical); err == nil && len(canonical.Changes) > 0 {
+		for _, c := range canonical.Changes {
+			if c.FilePath != "" {
+				raw = append(raw, c.FilePath)
+			}
+		}
+	} else {
+		var legacy []struct {
+			FilePath string `json:"file_path"`
+		}
+		if err := json.Unmarshal([]byte(semanticDiff), &legacy); err == nil {
+			for _, entry := range legacy {
+				if entry.FilePath != "" {
+					raw = append(raw, entry.FilePath)
+				}
+			}
+		}
+	}
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, fp := range raw {
+		if !seen[fp] {
+			seen[fp] = true
+			out = append(out, fp)
+		}
+	}
+	return out
 }
 
 func removeDeletedDiffFiles(ctx context.Context, st store.Store, semanticDiff, repoDir string) error {

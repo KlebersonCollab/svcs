@@ -20,14 +20,14 @@ var (
 )
 
 // RawEdge represents an unresolved symbol-to-symbol relationship extracted from a single file.
-RawEdge struct {
+type RawEdge struct {
 	FromName string
 	ToName   string
 	Kind     store.EdgeKind
 }
 
 // ParseResult holds all symbols and edges extracted from a source file.
-ParseResult struct {
+type ParseResult struct {
 	Language string
 	Symbols  []store.Symbol
 	Edges    []RawEdge

@@ -53,14 +53,14 @@ CREATE TABLE IF NOT EXISTS changesets (
 );
 `
 
-sqlExecer interface {
+type sqlExecer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // SQLiteStore implements Store backed by SQLite in WAL mode.
-SQLiteStore struct {
+type SQLiteStore struct {
 	rawDB *sql.DB
 	db    sqlExecer
 }

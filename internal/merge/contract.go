@@ -26,7 +26,7 @@ import (
 var ErrContractConflict = errors.New("contract conflict")
 
 // ContractConflict describes a signature incompatibility between a modified callee and a caller.
-ContractConflict struct {
+type ContractConflict struct {
 	CallerID     string
 	CallerName   string
 	CalleeID     string

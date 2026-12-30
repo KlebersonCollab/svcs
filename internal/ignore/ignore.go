@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-rule struct {
+type rule struct {
 	pattern string
 	negate  bool
 	dirOnly bool
@@ -15,7 +15,7 @@ rule struct {
 }
 
 // Matcher evaluates .gitignore and .svcsignore rules against repository-relative paths.
-Matcher struct {
+type Matcher struct {
 	rules []rule
 }
 

@@ -34,14 +34,14 @@ var defaultMCPTools = []string{
 }
 
 // PluginConfig describes an external JSON-RPC stdio plugin configured in .svcs/config.json.
-PluginConfig struct {
+type PluginConfig struct {
 	Name    string   `json:"name"`
 	Command string   `json:"command"`
 	Args    []string `json:"args,omitempty"`
 }
 
 // Config represents persisted SVCS repository settings in .svcs/config.json.
-Config struct {
+type Config struct {
 	GoTestCmd                  string         `json:"go_test_cmd"`
 	PythonTestCmd              string         `json:"python_test_cmd"`
 	VerificationTimeoutSeconds int            `json:"verification_timeout_seconds"`
@@ -59,7 +59,7 @@ func DefaultConfig() Config {
 }
 
 // Handler serves the embedded SVCS Cockpit UI and traceability/config JSON APIs.
-Handler struct {
+type Handler struct {
 	dataDir string
 	store   store.Store
 	mgr     *namespace.Manager

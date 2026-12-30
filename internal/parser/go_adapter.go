@@ -37,7 +37,7 @@ func parseGo(ctx context.Context, filePath string, src []byte) (ParseResult, err
 			for j := 0; j < int(node.ChildCount()); j++ {
 				spec := node.Child(j)
 				if spec.Type() == "type_spec" {
-					res.Symbols = append(res.Symbols, extractGoType(spec, filePath, src))
+					res.Symbols = append(res.Symbols, extractGoType(node, spec, filePath, src))
 				}
 			}
 		}
@@ -69,7 +69,7 @@ func extractGoFunc(node *sitter.Node, filePath string, src []byte, kind string) 
 	}
 }
 
-func extractGoType(spec *sitter.Node, filePath string, src []byte) store.Symbol {
+func extractGoType(decl, spec *sitter.Node, filePath string, src []byte) store.Symbol {
 	nameNode := spec.ChildByFieldName("name")
 	typeNode := spec.ChildByFieldName("type")
 	name := ""
@@ -85,6 +85,12 @@ func extractGoType(spec *sitter.Node, filePath string, src []byte) store.Symbol 
 			kind = "interface"
 		}
 	}
+	// Standalone `type Name ...` shares its start row with `type_declaration`;
+	// grouped `type ( ... )` specs start on their own lines inside the block.
+	bodyNode := spec
+	if decl != nil && spec.StartPoint().Row == decl.StartPoint().Row {
+		bodyNode = decl
+	}
 	return store.Symbol{
 		Name:        name,
 		Kind:        kind,
@@ -92,9 +98,9 @@ func extractGoType(spec *sitter.Node, filePath string, src []byte) store.Symbol 
 		FilePath:    filePath,
 		Signature:   "type " + name + " " + kind,
 		ContentHash: hashNormalizedAST(spec, src, "comment"),
-		Body:        spec.Content(src),
-		StartLine:   int(spec.StartPoint().Row) + 1,
-		EndLine:     int(spec.EndPoint().Row) + 1,
+		Body:        bodyNode.Content(src),
+		StartLine:   int(bodyNode.StartPoint().Row) + 1,
+		EndLine:     int(bodyNode.EndPoint().Row) + 1,
 	}
 }
 

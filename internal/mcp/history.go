@@ -16,7 +16,7 @@ import (
 )
 
 // GraphHistoryProvider implements HistoryProvider backed by store.Store and an optional SQLite DB path.
-GraphHistoryProvider struct {
+type GraphHistoryProvider struct {
 	store  store.Store
 	dbPath string
 }

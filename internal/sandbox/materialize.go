@@ -17,7 +17,7 @@ import (
 )
 
 // Workspace represents an ephemeral materialized directory for an Intent Namespace.
-Workspace struct {
+type Workspace struct {
 	RootDir       string
 	RenderedFiles []string
 	LinkedFiles   []string
@@ -32,7 +32,7 @@ func (w *Workspace) Cleanup() error {
 }
 
 // MaterializeOptions configures ephemeral workspace creation.
-MaterializeOptions struct {
+type MaterializeOptions struct {
 	SourceDir         string
 	TempBaseDir       string
 	ForceCopyFallback bool

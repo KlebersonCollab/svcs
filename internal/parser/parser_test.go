@@ -136,3 +136,42 @@ func TestParseFormattingInvarianceAndErrors(t *testing.T) {
 		t.Fatalf("expected ErrSyntaxParse, got %v", err)
 	}
 }
+
+func TestParseGoTypeDeclarationBody(t *testing.T) {
+	ctx := context.Background()
+	src := []byte(`package p
+
+type Rule struct {
+	Pattern string
+}
+
+type Kind string
+
+type (
+	Alpha int
+	Beta  string
+)
+`)
+	res, err := parser.ParseFile(ctx, "types.go", src)
+	if err != nil {
+		t.Fatalf("ParseFile(types.go) error = %v", err)
+	}
+
+	byName := make(map[string]store.Symbol)
+	for _, s := range res.Symbols {
+		byName[s.Name] = s
+	}
+
+	if got := byName["Rule"].Body; got != "type Rule struct {\n\tPattern string\n}" {
+		t.Fatalf("standalone struct Body = %q, want prefix 'type Rule struct ...'", got)
+	}
+	if got := byName["Kind"].Body; got != "type Kind string" {
+		t.Fatalf("standalone alias Body = %q, want %q", got, "type Kind string")
+	}
+	if got := byName["Alpha"].Body; got != "Alpha int" {
+		t.Fatalf("grouped Alpha Body = %q, want %q", got, "Alpha int")
+	}
+	if got := byName["Beta"].Body; got != "Beta  string" {
+		t.Fatalf("grouped Beta Body = %q, want %q", got, "Beta  string")
+	}
+}

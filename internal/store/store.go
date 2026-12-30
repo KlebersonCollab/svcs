@@ -6,7 +6,7 @@ import (
 )
 
 // EdgeKind classifies directed relationships in the AST Graph.
-EdgeKind string
+type EdgeKind string
 
 const (
 	EdgeCalls      EdgeKind = "calls"
@@ -18,7 +18,7 @@ const (
 var ErrNotFound = errors.New("not found")
 
 // Symbol represents an atomic logical declaration in the AST Graph.
-Symbol struct {
+type Symbol struct {
 	ID          string
 	Name        string
 	Kind        string
@@ -32,14 +32,14 @@ Symbol struct {
 }
 
 // Edge represents a typed directed dependency between two Symbols.
-Edge struct {
+type Edge struct {
 	FromID string
 	ToID   string
 	Kind   EdgeKind
 }
 
 // ChangeSet represents an atomic SVCS commit with Intent, Semantic Diff, and Verification Proof.
-ChangeSet struct {
+type ChangeSet struct {
 	ID                string
 	ParentID          string
 	Intent            string
@@ -49,7 +49,7 @@ ChangeSet struct {
 }
 
 // Store defines the persistence contract for the SVCS AST Graph.
-Store interface {
+type Store interface {
 	Close() error
 	JournalMode(ctx context.Context) (string, error)
 	UpsertSymbol(ctx context.Context, sym Symbol) (Symbol, error)

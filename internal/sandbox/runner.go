@@ -27,7 +27,7 @@ var (
 )
 
 // VerificationProof records the deterministic result of a scoped sandbox test run.
-VerificationProof struct {
+type VerificationProof struct {
 	IntentID     string   `json:"intent_id"`
 	TestsRun     []string `json:"tests_run"`
 	Command      string   `json:"command"`
@@ -47,7 +47,7 @@ func (p VerificationProof) JSON() string {
 }
 
 // VerifyOptions configures scoped test execution inside an Ephemeral Workspace.
-VerifyOptions struct {
+type VerifyOptions struct {
 	SourceDir         string
 	TempBaseDir       string
 	TimeoutSeconds    int
@@ -131,7 +131,7 @@ func isTestSymbol(sym store.Symbol) bool {
 	return sym.Kind == "test" || strings.HasPrefix(sym.Name, "Test") || strings.HasPrefix(sym.Name, "test_")
 }
 
-repoConfig struct {
+type repoConfig struct {
 	GoTestCmd                  string `json:"go_test_cmd"`
 	PythonTestCmd              string `json:"python_test_cmd"`
 	VerificationTimeoutSeconds int    `json:"verification_timeout_seconds"`
