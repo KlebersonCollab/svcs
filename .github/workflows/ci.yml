@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [ master, main, develop ]
+  pull_request:
+    branches: [ master, main, develop ]
+
+permissions:
+  contents: read
+
+jobs:
+  go-test:
+    name: Go CGO Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+    env:
+      CGO_ENABLED: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build SVCS binary
+        run: go build -o ${{ runner.os == 'Windows' && 'svcs.exe' || 'svcs' }} ./cmd/svcs
+
+      - name: Run Go test suite
+        run: go test -count=1 ./...
+
+  scripts-and-sdk:
+    name: Node.js, Python SDK & SDD Integrity
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Node.js governance & hook tests
+        run: node --test .agents/scripts/svcs-hook.test.js .agents/scripts/run-sdd-review.test.js .agents/scripts/ci-workflow.test.js
+
+      - name: Run Python SDK tests
+        run: python -m unittest discover -s plugins/python-sdk -p "test_*.py"
+
+      - name: Verify SDD integrity
+        run: node .agents/scripts/verify-sdd-integrity.js

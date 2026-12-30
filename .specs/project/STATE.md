@@ -1,8 +1,8 @@
 # Project State & Context
 
 ## 🏁 Session Status
-- **Current Task**: Completed **`feat-29-sdd-review-go-and-roadmap`** (added Go test runner detection to `.agents/scripts/run-sdd-review.js` with unit tests and marked `M1`–`M5` complete in `.specs/project/ROADMAP.md`).
-- **Progress**: `feat-00`–`feat-29` (`feat-13` Zig superseded) complete. `.\scripts\svcs-dev.ps1 -Task all` (13/13 Go packages), `svcs-hook.test.js` (7/7), `run-sdd-review.test.js` (3/3), Python SDK (3/3), and `run-sdd-review.js` pass.
+- **Current Task**: Completed **`feat-30-ci-workflow-and-dogfood`** (added `.github/workflows/ci.yml` for Go CGO matrix on Linux & Windows, Node.js governance/hook tests, Python SDK tests, and SDD integrity sensor, plus `.agents/scripts/ci-workflow.test.js`).
+- **Progress**: `feat-00`–`feat-30` (`feat-13` Zig superseded) complete. `.\scripts\svcs-dev.ps1 -Task test` (13/13 Go packages), Node tests (13/13: `svcs-hook.test.js`, `run-sdd-review.test.js`, `ci-workflow.test.js`), and Python SDK (3/3) pass.
 - **Next Steps**:
   1. Dogfood SVCS (`namespace_fork` → `symbol_patch` → `namespace_verify` → `namespace_commit` → `.\.svcs\bin\svcs.exe sync`) on subsequent edits.
 
