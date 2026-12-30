@@ -46,22 +46,44 @@ type jsonRPCResponse struct {
 	Error   *RPCError       `json:"error,omitempty"`
 }
 
+// ServerOptions configures optional MCP Server runtime behavior.
+type ServerOptions struct {
+	RepoDir string
+}
+
 // Server dispatches MCP JSON-RPC 2.0 requests over stdio or Streamable HTTP.
 type Server struct {
 	store      store.Store
 	namespaces *namespace.Manager
 	history    HistoryProvider
+	repoDir    string
 	tools      []ToolDefinition
 }
 
 // NewServer constructs an MCP Server backed by store, namespace manager, and optional HistoryProvider.
 func NewServer(st store.Store, mgr *namespace.Manager, hist HistoryProvider) *Server {
+	return NewServerWithOptions(st, mgr, hist, ServerOptions{})
+}
+
+// NewServerWithOptions constructs an MCP Server with explicit ServerOptions.
+func NewServerWithOptions(st store.Store, mgr *namespace.Manager, hist HistoryProvider, opts ServerOptions) *Server {
+	repoDir := opts.RepoDir
+	if repoDir == "" {
+		repoDir = "."
+	}
 	return &Server{
 		store:      st,
 		namespaces: mgr,
 		history:    hist,
+		repoDir:    repoDir,
 		tools:      defaultTools(),
 	}
+}
+
+// HandleRaw processes a single JSON-RPC 2.0 request and returns the serialized response bytes.
+func (s *Server) HandleRaw(ctx context.Context, raw []byte) []byte {
+	resp, _ := s.HandleJSON(ctx, raw)
+	return resp
 }
 
 // HandleJSON processes a single JSON-RPC 2.0 request and returns the serialized response.

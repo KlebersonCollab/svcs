@@ -93,4 +93,12 @@ This file contains project-specific directives that take precedence over the gen
 Add your custom rules, team conventions, or project-specific context here.
 This file is NEVER overwritten by `rulebook init` or `rulebook update`.
 
+## SVCS Semantic VCS Workflow (When `svcs` MCP Tools Are Loaded)
+
+When the `svcs` MCP server tools (`graph.query`, `namespace.fork`, `symbol.patch`, `merge.simulate`, `namespace.verify`, `namespace.commit`, `history.why`) are available in the session:
+1. **Context Retrieval**: Prefer `graph.query(symbol, depth)` over reading entire files when exploring Go/Python symbol dependencies, and `history.why(target)` to check prior intents/invariants before changing a symbol.
+2. **Isolated Parallel Edits**: Fork an ephemeral `Intent Namespace` via `namespace.fork(intent_id)` and apply syntax-checked symbol edits with `symbol.patch`.
+3. **Contract & Sandbox Verification**: Run `merge.simulate(ns_a, ns_b)` when merging parallel namespaces and `namespace.verify(intent_id)` to obtain a `VerificationProof` before `namespace.commit`.
+4. **Git Sync**: After committing verified `ChangeSet`s in SVCS, run `.\.svcs\bin\svcs.exe sync` (or project to Git) when ready to create clean Git commits.
+
 <!-- OVERRIDE:END -->

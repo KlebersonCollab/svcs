@@ -25,6 +25,8 @@ var defaultMCPTools = []string{
 	"symbol.patch",
 	"merge.simulate",
 	"history.why",
+	"namespace.verify",
+	"namespace.commit",
 }
 
 // Config represents persisted SVCS repository settings in .svcs/config.json.

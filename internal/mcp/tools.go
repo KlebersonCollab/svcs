@@ -9,6 +9,7 @@ import (
 	"github.com/kleber/svcs/internal/graph"
 	"github.com/kleber/svcs/internal/merge"
 	"github.com/kleber/svcs/internal/namespace"
+	"github.com/kleber/svcs/internal/sandbox"
 	"github.com/kleber/svcs/internal/store"
 )
 
@@ -96,6 +97,34 @@ func defaultTools() []ToolDefinition {
 					"target": map[string]any{"type": "string", "description": "Symbol ID, symbol name, or ChangeSet ID"},
 				},
 				"required": []string{"target"},
+			},
+		},
+		{
+			Name:        "namespace.verify",
+			Description: "Materialize an Ephemeral Workspace for an Intent Namespace, run affected subgraph tests, and return a VerificationProof.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"intent_id":       map[string]any{"type": "string"},
+					"source_dir":      map[string]any{"type": "string"},
+					"timeout_seconds": map[string]any{"type": "integer", "default": 30},
+				},
+				"required": []string{"intent_id"},
+			},
+		},
+		{
+			Name:        "namespace.commit",
+			Description: "Build and commit a 3-block ChangeSet from an Intent Namespace into the main AST Graph.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"intent_id":          map[string]any{"type": "string"},
+					"intent":             map[string]any{"type": "string"},
+					"parent_id":          map[string]any{"type": "string"},
+					"verification_proof": map[string]any{"type": "string"},
+					"allow_unverified":   map[string]any{"type": "boolean", "default": false},
+				},
+				"required": []string{"intent_id", "intent"},
 			},
 		},
 	}
@@ -230,6 +259,72 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			return toolErrorResult(errors.New("history provider not configured")), nil
 		}
 		return toolJSONResult(history)
+
+	case "namespace.verify":
+		if s.namespaces == nil {
+			return toolErrorResult(errors.New("namespace manager not configured")), nil
+		}
+		var args struct {
+			IntentID       string `json:"intent_id"`
+			SourceDir      string `json:"source_dir"`
+			TimeoutSeconds int    `json:"timeout_seconds"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if args.IntentID == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required field: intent_id"}
+		}
+		srcDir := args.SourceDir
+		if srcDir == "" {
+			srcDir = s.repoDir
+		}
+		timeout := args.TimeoutSeconds
+		if timeout == 0 {
+			timeout = 30
+		}
+		proof, err := sandbox.VerifyNamespace(ctx, s.namespaces, args.IntentID, sandbox.VerifyOptions{
+			SourceDir:      srcDir,
+			TimeoutSeconds: timeout,
+		})
+		if err != nil {
+			if errors.Is(err, sandbox.ErrInvalidTimeout) {
+				return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+			}
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(proof)
+
+	case "namespace.commit":
+		if s.namespaces == nil {
+			return toolErrorResult(errors.New("namespace manager not configured")), nil
+		}
+		var args struct {
+			IntentID          string `json:"intent_id"`
+			Intent            string `json:"intent"`
+			ParentID          string `json:"parent_id"`
+			VerificationProof string `json:"verification_proof"`
+			AllowUnverified   bool   `json:"allow_unverified"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if args.IntentID == "" || args.Intent == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required fields: intent_id, intent"}
+		}
+		cs, err := graph.CommitChangeSet(ctx, s.namespaces, args.IntentID, graph.ChangeSetOptions{
+			ParentID:          args.ParentID,
+			Intent:            args.Intent,
+			VerificationProof: args.VerificationProof,
+			AllowUnverified:   args.AllowUnverified,
+		})
+		if err != nil {
+			if errors.Is(err, graph.ErrMissingIntent) {
+				return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+			}
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(cs)
 
 	default:
 		return CallToolResult{}, &RPCError{
