@@ -41,6 +41,22 @@
     label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
     input { background: var(--s2); border: 1px solid var(--border); color: var(--ink); padding: 8px 10px; border-radius: 6px; font-size: 13px; }
     button.save { background: var(--accent); color: #fff; border: 0; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 13px; width: fit-content; }
+    .graph-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+    .graph-toolbar input, .graph-toolbar select { background: var(--s2); border: 1px solid var(--border); color: var(--ink); padding: 6px 10px; border-radius: 6px; font-size: 13px; }
+    .btn-sm { background: var(--s2); color: var(--ink); border: 1px solid var(--border); padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+    .btn-sm.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .graph-split { display: grid; grid-template-columns: 1fr 320px; gap: 14px; min-height: 540px; }
+    @media (max-width: 960px) { .graph-split { grid-template-columns: 1fr; } }
+    #graph-canvas { width: 100%; height: 540px; background: #090b10; border: 1px solid var(--border); border-radius: 8px; cursor: grab; display: block; }
+    #graph-canvas:active { cursor: grabbing; }
+    .inspector { background: var(--s2); border: 1px solid var(--border); border-radius: 8px; padding: 14px; font-size: 13px; overflow-y: auto; max-height: 540px; }
+    .inspector h4 { margin: 0 0 8px; font-size: 14px; }
+    .inspector-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 12px; }
+    .inspector-link { background: var(--s1); border: 1px solid var(--border); padding: 4px 8px; border-radius: 5px; cursor: pointer; font-size: 12px; text-align: left; color: var(--ink); }
+    .inspector-link:hover { border-color: var(--accent); }
+    .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--muted); margin-top: 8px; }
+    .legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
   </style>
 </head>
 <body>
@@ -57,7 +73,34 @@
     </div>
 
     <section id="tab-graph" class="panel active card">
-      <table><thead><tr><th>Symbol</th><th>Kind</th><th>Lang</th><th>File</th><th>Signature</th></tr></thead><tbody id="tbl-graph"></tbody></table>
+      <div class="graph-toolbar">
+        <button id="btn-view-visual" class="btn-sm active" onclick="setGraphMode('visual')">Visual Graph</button>
+        <button id="btn-view-table" class="btn-sm" onclick="setGraphMode('table')">Table</button>
+        <input id="graph-search" placeholder="Search symbol or file..." oninput="rebuildGraphView()" style="min-width:220px;" />
+        <select id="graph-lang" onchange="rebuildGraphView()"><option value="">All languages</option></select>
+        <button id="btn-focus" class="btn-sm" onclick="toggleFocus()">Focus 1-hop</button>
+        <button class="btn-sm" onclick="resetCamera()">Reset View</button>
+        <span id="graph-info" style="font-size:12px;color:var(--muted);margin-left:auto;"></span>
+      </div>
+      <div id="graph-visual-wrap" class="graph-split">
+        <div>
+          <canvas id="graph-canvas"></canvas>
+          <div class="legend">
+            <span><i style="background:#5e6ad2"></i>function</span>
+            <span><i style="background:#26b5ce"></i>method</span>
+            <span><i style="background:#f5a623"></i>type/struct/class</span>
+            <span><i style="background:#3fcf8e"></i>test / verifies</span>
+            <span>Drag node · Scroll zoom · Click inspect · Double-click focus</span>
+          </div>
+        </div>
+        <aside id="graph-inspector" class="inspector">
+          <h4>Symbol Inspector</h4>
+          <p style="color:var(--muted);margin:0;">Click any node in the graph to inspect its signature, file location, callers, and callees.</p>
+        </aside>
+      </div>
+      <div id="graph-table-wrap" style="display:none;overflow-x:auto;">
+        <table><thead><tr><th>Symbol</th><th>Kind</th><th>Lang</th><th>File</th><th>Signature</th></tr></thead><tbody id="tbl-graph"></tbody></table>
+      </div>
     </section>
 
     <section id="tab-namespaces" class="panel card">
@@ -97,6 +140,267 @@
       document.getElementById('tab-' + name).classList.add('active');
       btn.classList.add('active');
     }
+    let allSymbols = [];
+    let allEdges = [];
+    let lastGraphKey = '';
+    let graphMode = 'visual';
+    let focusOnly = false;
+    let selectedID = null;
+    let simNodes = [];
+    let simEdges = [];
+    let cam = { x: 0, y: 0, k: 1 };
+    let dragNode = null;
+    let panning = false;
+    let lastPtr = { x: 0, y: 0 };
+    let animId = null;
+
+    function kindColor(kind) {
+      if (kind === 'test') return '#3fcf8e';
+      if (kind === 'method') return '#26b5ce';
+      if (kind === 'struct' || kind === 'class' || kind === 'interface' || kind === 'enum' || kind === 'type' || kind === 'table') return '#f5a623';
+      return '#5e6ad2';
+    }
+    function setGraphMode(mode) {
+      graphMode = mode;
+      document.getElementById('btn-view-visual').classList.toggle('active', mode === 'visual');
+      document.getElementById('btn-view-table').classList.toggle('active', mode === 'table');
+      document.getElementById('graph-visual-wrap').style.display = mode === 'visual' ? 'grid' : 'none';
+      document.getElementById('graph-table-wrap').style.display = mode === 'table' ? 'block' : 'none';
+      if (mode === 'visual') drawGraph();
+    }
+    function toggleFocus() {
+      focusOnly = !focusOnly;
+      document.getElementById('btn-focus').classList.toggle('active', focusOnly);
+      rebuildGraphView();
+    }
+    function resetCamera() {
+      const c = document.getElementById('graph-canvas');
+      cam = { x: c.width / 2, y: c.height / 2, k: 1 };
+    }
+    function selectSymbol(id) {
+      selectedID = id;
+      renderInspector();
+      if (focusOnly) rebuildGraphView();
+    }
+    function renderInspector() {
+      const box = document.getElementById('graph-inspector');
+      const sym = allSymbols.find(s => s.ID === selectedID);
+      if (!sym) {
+        box.innerHTML = '<h4>Symbol Inspector</h4><p style="color:var(--muted);margin:0;">Click any node in the graph to inspect its signature, file location, callers, and callees.</p>';
+        return;
+      }
+      const byID = new Map(allSymbols.map(s => [s.ID, s]));
+      const incoming = allEdges.filter(e => e.ToID === sym.ID).map(e => ({ edge: e, sym: byID.get(e.FromID) })).filter(x => x.sym);
+      const outgoing = allEdges.filter(e => e.FromID === sym.ID).map(e => ({ edge: e, sym: byID.get(e.ToID) })).filter(x => x.sym);
+      box.innerHTML =
+        `<h4>${esc(sym.Name)}</h4>` +
+        `<div style="margin-bottom:8px;"><span class="pill">${esc(sym.Kind)}</span> <span class="pill">${esc(sym.Language)}</span></div>` +
+        `<div style="font-size:12px;color:var(--muted);margin-bottom:6px;">${esc(sym.FilePath)}:${sym.StartLine}-${sym.EndLine}</div>` +
+        `<pre style="background:var(--s1);border:1px solid var(--border);padding:8px;border-radius:6px;overflow-x:auto;font-size:11.5px;margin:0 0 12px;"><code>${esc(sym.Signature)}</code></pre>` +
+        `<div style="font-size:12px;color:var(--muted);">Incoming (${incoming.length})</div>` +
+        `<div class="inspector-list">${incoming.map(x => `<button class="inspector-link" onclick="selectSymbol('${esc(x.sym.ID)}')">[${esc(x.edge.Kind)}] ${esc(x.sym.Name)}</button>`).join('') || '<span style="color:var(--muted);font-size:12px;">None</span>'}</div>` +
+        `<div style="font-size:12px;color:var(--muted);">Outgoing (${outgoing.length})</div>` +
+        `<div class="inspector-list">${outgoing.map(x => `<button class="inspector-link" onclick="selectSymbol('${esc(x.sym.ID)}')">[${esc(x.edge.Kind)}] ${esc(x.sym.Name)}</button>`).join('') || '<span style="color:var(--muted);font-size:12px;">None</span>'}</div>`;
+    }
+    function rebuildGraphView() {
+      const q = (document.getElementById('graph-search').value || '').trim().toLowerCase();
+      const lang = document.getElementById('graph-lang').value;
+      const prevPos = new Map(simNodes.map(n => [n.id, { x: n.x, y: n.y, vx: n.vx, vy: n.vy }]));
+
+      let filtered = allSymbols.filter(s =>
+        (!lang || s.Language === lang) &&
+        (!q || s.Name.toLowerCase().includes(q) || s.FilePath.toLowerCase().includes(q))
+      );
+
+      if (focusOnly && selectedID) {
+        const keep = new Set([selectedID]);
+        for (const e of allEdges) {
+          if (e.FromID === selectedID) keep.add(e.ToID);
+          if (e.ToID === selectedID) keep.add(e.FromID);
+        }
+        filtered = allSymbols.filter(s => keep.has(s.ID));
+      } else if (!q && !lang && filtered.length > 180) {
+        const degree = new Map();
+        for (const e of allEdges) {
+          degree.set(e.FromID, (degree.get(e.FromID) || 0) + 1);
+          degree.set(e.ToID, (degree.get(e.ToID) || 0) + 1);
+        }
+        filtered = [...filtered].sort((a, b) => (degree.get(b.ID) || 0) - (degree.get(a.ID) || 0)).slice(0, 180);
+      }
+
+      const idSet = new Set(filtered.map(s => s.ID));
+      simEdges = allEdges.filter(e => idSet.has(e.FromID) && idSet.has(e.ToID));
+      simNodes = filtered.map((s, idx) => {
+        const old = prevPos.get(s.ID);
+        const angle = (idx / Math.max(1, filtered.length)) * Math.PI * 2;
+        const rad = 120 + (idx % 5) * 35;
+        return {
+          id: s.ID,
+          sym: s,
+          x: old ? old.x : Math.cos(angle) * rad,
+          y: old ? old.y : Math.sin(angle) * rad,
+          vx: old ? old.vx : 0,
+          vy: old ? old.vy : 0,
+        };
+      });
+
+      document.getElementById('graph-info').textContent = `Showing ${simNodes.length}/${allSymbols.length} symbols · ${simEdges.length} edges`;
+      document.getElementById('tbl-graph').innerHTML = filtered.slice(0, 500).map(s =>
+        `<tr><td><strong>${esc(s.Name)}</strong><br><code>${esc(s.ID)}</code></td><td><span class="pill">${esc(s.Kind)}</span></td><td>${esc(s.Language)}</td><td>${esc(s.FilePath)}:${s.StartLine}</td><td><code>${esc(s.Signature)}</code></td></tr>`
+      ).join('') || '<tr><td colspan="5">No matching symbols.</td></tr>';
+
+      if (!animId) startSimulation();
+    }
+
+    function startSimulation() {
+      const canvas = document.getElementById('graph-canvas');
+      function resize() {
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width > 0 && (canvas.width !== Math.floor(rect.width) || canvas.height !== 540)) {
+          canvas.width = Math.floor(rect.width);
+          canvas.height = 540;
+          if (cam.x === 0 && cam.y === 0) cam = { x: canvas.width / 2, y: canvas.height / 2, k: 1 };
+        }
+      }
+      function step() {
+        if (graphMode === 'visual') {
+          resize();
+          const n = simNodes.length;
+          const nodeMap = new Map(simNodes.map(x => [x.id, x]));
+          for (let i = 0; i < n; i++) {
+            const a = simNodes[i];
+            a.vx += -a.x * 0.0025;
+            a.vy += -a.y * 0.0025;
+            for (let j = i + 1; j < n; j++) {
+              const b = simNodes[j];
+              let dx = a.x - b.x, dy = a.y - b.y;
+              let d2 = dx * dx + dy * dy + 1;
+              if (d2 < 36000) {
+                const f = 260 / d2;
+                a.vx += dx * f; a.vy += dy * f;
+                b.vx -= dx * f; b.vy -= dy * f;
+              }
+            }
+          }
+          for (const e of simEdges) {
+            const a = nodeMap.get(e.FromID), b = nodeMap.get(e.ToID);
+            if (!a || !b) continue;
+            const dx = b.x - a.x, dy = b.y - a.y;
+            const dist = Math.hypot(dx, dy) || 1;
+            const f = (dist - 85) * 0.015;
+            const fx = (dx / dist) * f, fy = (dy / dist) * f;
+            a.vx += fx; a.vy += fy;
+            b.vx -= fx; b.vy -= fy;
+          }
+          for (const nd of simNodes) {
+            if (dragNode === nd) continue;
+            nd.vx *= 0.82; nd.vy *= 0.82;
+            nd.x += nd.vx; nd.y += nd.vy;
+          }
+          drawGraph();
+        }
+        animId = requestAnimationFrame(step);
+      }
+      animId = requestAnimationFrame(step);
+    }
+
+    function drawGraph() {
+      const canvas = document.getElementById('graph-canvas');
+      const ctx = canvas.getContext('2d');
+      if (!ctx || canvas.width === 0) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.save();
+      ctx.translate(cam.x, cam.y);
+      ctx.scale(cam.k, cam.k);
+
+      const nodeMap = new Map(simNodes.map(x => [x.id, x]));
+      for (const e of simEdges) {
+        const a = nodeMap.get(e.FromID), b = nodeMap.get(e.ToID);
+        if (!a || !b) continue;
+        const hi = selectedID && (e.FromID === selectedID || e.ToID === selectedID);
+        ctx.strokeStyle = e.Kind === 'verifies' ? (hi ? '#3fcf8e' : 'rgba(63,207,142,0.35)') : (hi ? '#93c5fd' : 'rgba(138,143,152,0.28)');
+        ctx.lineWidth = hi ? 1.8 : 1;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+
+        const ang = Math.atan2(b.y - a.y, b.x - a.x);
+        const tx = b.x - Math.cos(ang) * 9, ty = b.y - Math.sin(ang) * 9;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(tx - Math.cos(ang - 0.4) * 6, ty - Math.sin(ang - 0.4) * 6);
+        ctx.lineTo(tx - Math.cos(ang + 0.4) * 6, ty - Math.sin(ang + 0.4) * 6);
+        ctx.closePath();
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.fill();
+      }
+
+      ctx.font = '11px Inter, sans-serif';
+      for (const nd of simNodes) {
+        const isSel = nd.id === selectedID;
+        ctx.beginPath();
+        ctx.arc(nd.x, nd.y, isSel ? 8 : 5.5, 0, Math.PI * 2);
+        ctx.fillStyle = kindColor(nd.sym.Kind);
+        ctx.fill();
+        if (isSel) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        if (cam.k > 0.7 || isSel || simNodes.length <= 60) {
+          ctx.fillStyle = isSel ? '#ffffff' : '#c9d1d9';
+          ctx.fillText(nd.sym.Name, nd.x + 8, nd.y + 3);
+        }
+      }
+      ctx.restore();
+    }
+
+    (function wireCanvas() {
+      const c = document.getElementById('graph-canvas');
+      function toWorld(ev) {
+        const r = c.getBoundingClientRect();
+        return { x: (ev.clientX - r.left - cam.x) / cam.k, y: (ev.clientY - r.top - cam.y) / cam.k };
+      }
+      function hitTest(w) {
+        for (let i = simNodes.length - 1; i >= 0; i--) {
+          const nd = simNodes[i];
+          if (Math.hypot(nd.x - w.x, nd.y - w.y) <= 10 / cam.k) return nd;
+        }
+        return null;
+      }
+      c.addEventListener('mousedown', ev => {
+        const w = toWorld(ev);
+        const hit = hitTest(w);
+        lastPtr = { x: ev.clientX, y: ev.clientY };
+        if (hit) { dragNode = hit; selectSymbol(hit.id); } else { panning = true; }
+      });
+      c.addEventListener('dblclick', ev => {
+        const hit = hitTest(toWorld(ev));
+        if (hit) { selectedID = hit.id; focusOnly = true; document.getElementById('btn-focus').classList.add('active'); renderInspector(); rebuildGraphView(); }
+      });
+      window.addEventListener('mousemove', ev => {
+        if (dragNode) {
+          const w = toWorld(ev);
+          dragNode.x = w.x; dragNode.y = w.y; dragNode.vx = 0; dragNode.vy = 0;
+        } else if (panning) {
+          cam.x += ev.clientX - lastPtr.x;
+          cam.y += ev.clientY - lastPtr.y;
+          lastPtr = { x: ev.clientX, y: ev.clientY };
+        }
+      });
+      window.addEventListener('mouseup', () => { dragNode = null; panning = false; });
+      c.addEventListener('wheel', ev => {
+        ev.preventDefault();
+        const factor = ev.deltaY < 0 ? 1.12 : 0.89;
+        const r = c.getBoundingClientRect();
+        const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+        cam.x = mx - (mx - cam.x) * factor;
+        cam.y = my - (my - cam.y) * factor;
+        cam.k = Math.max(0.2, Math.min(4, cam.k * factor));
+      }, { passive: false });
+    })();
+
     async function loadAll() {
       const [st, gr, ns, cs, cfg] = await Promise.all([
         fetch('/api/status').then(r => r.json()),
@@ -112,9 +416,19 @@
         `<span>ChangeSets: <strong>${st.changeset_count}</strong></span>` +
         `<span>Git HEAD: <strong>${esc((st.git_head || 'none').slice(0, 7))}</strong></span>`;
 
-      document.getElementById('tbl-graph').innerHTML = (gr.symbols || []).map(s =>
-        `<tr><td><strong>${esc(s.Name)}</strong><br><code>${esc(s.ID)}</code></td><td><span class="pill">${esc(s.Kind)}</span></td><td>${esc(s.Language)}</td><td>${esc(s.FilePath)}:${s.StartLine}</td><td><code>${esc(s.Signature)}</code></td></tr>`
-      ).join('') || '<tr><td colspan="5">No symbols indexed yet. Run <code>svcs init</code>.</td></tr>';
+      allSymbols = gr.symbols || [];
+      allEdges = gr.edges || [];
+      const graphKey = allSymbols.length + ':' + allEdges.length + ':' + (st.git_head || '');
+      if (graphKey !== lastGraphKey) {
+        lastGraphKey = graphKey;
+        const langs = [...new Set(allSymbols.map(s => s.Language).filter(Boolean))].sort();
+        const sel = document.getElementById('graph-lang');
+        const prevLang = sel.value;
+        sel.innerHTML = '<option value="">All languages</option>' + langs.map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('');
+        sel.value = prevLang;
+        rebuildGraphView();
+        renderInspector();
+      }
 
       document.getElementById('tbl-ns').innerHTML = (ns.namespaces || []).map(n =>
         `<tr><td><strong>${esc(n.intent_id)}</strong></td><td><code>${esc(n.base_changeset)}</code></td><td>${esc(n.created_at)}</td><td>${n.overlay_count}</td></tr>`

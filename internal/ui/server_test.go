@@ -176,3 +176,53 @@ func TestCockpitGraphSymbolLimitAbove500(t *testing.T) {
 		t.Fatalf("expected %d symbols from /api/graph, got %d", totalSymbols, len(resp.Symbols))
 	}
 }
+
+func TestCockpitGraphReturnsEdges(t *testing.T) {
+	ctx := context.Background()
+	dataDir := filepath.Join(t.TempDir(), ".svcs")
+
+	st, err := store.OpenSQLite(ctx, filepath.Join(dataDir, "svcs.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite error = %v", err)
+	}
+	defer st.Close()
+
+	s1, err := st.UpsertSymbol(ctx, store.Symbol{
+		Name: "Caller", Kind: "function", Language: "go", FilePath: "a.go",
+		Signature: "func Caller()", ContentHash: "h1", Body: "func Caller() { Callee() }", StartLine: 1, EndLine: 1,
+	})
+	if err != nil {
+		t.Fatalf("UpsertSymbol s1: %v", err)
+	}
+	s2, err := st.UpsertSymbol(ctx, store.Symbol{
+		Name: "Callee", Kind: "function", Language: "go", FilePath: "a.go",
+		Signature: "func Callee()", ContentHash: "h2", Body: "func Callee() {}", StartLine: 2, EndLine: 2,
+	})
+	if err != nil {
+		t.Fatalf("UpsertSymbol s2: %v", err)
+	}
+	if err := st.AddEdge(ctx, store.Edge{FromID: s1.ID, ToID: s2.ID, Kind: store.EdgeCalls}); err != nil {
+		t.Fatalf("AddEdge: %v", err)
+	}
+
+	handler := ui.NewHandler(dataDir, st, nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/graph", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/graph = %d", rec.Code)
+	}
+
+	var resp struct {
+		Symbols []store.Symbol `json:"symbols"`
+		Edges   []store.Edge   `json:"edges"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal /api/graph: %v", err)
+	}
+	if len(resp.Symbols) != 2 || len(resp.Edges) != 1 {
+		t.Fatalf("expected 2 symbols and 1 edge, got symbols=%d edges=%d", len(resp.Symbols), len(resp.Edges))
+	}
+	if resp.Edges[0].FromID != s1.ID || resp.Edges[0].ToID != s2.ID || resp.Edges[0].Kind != store.EdgeCalls {
+		t.Fatalf("unexpected edge: %+v", resp.Edges[0])
+	}
+}

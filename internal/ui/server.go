@@ -112,8 +112,10 @@ func (h *Handler) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleGraph(w http.ResponseWriter, r *http.Request) {
-	symbols := h.readAllSymbols(r.Context())
-	writeJSON(w, http.StatusOK, map[string]any{"symbols": symbols})
+	ctx := r.Context()
+	symbols := h.readAllSymbols(ctx)
+	edges := h.readAllEdges(ctx)
+	writeJSON(w, http.StatusOK, map[string]any{"symbols": symbols, "edges": edges})
 }
 
 func (h *Handler) handleNamespaces(w http.ResponseWriter, r *http.Request) {
@@ -224,6 +226,29 @@ func (h *Handler) readAllSymbols(ctx context.Context) []store.Symbol {
 		var s store.Symbol
 		if err := rows.Scan(&s.ID, &s.Name, &s.Kind, &s.Language, &s.FilePath, &s.Signature, &s.ContentHash, &s.Body, &s.StartLine, &s.EndLine); err == nil {
 			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (h *Handler) readAllEdges(ctx context.Context) []store.Edge {
+	db, err := h.openGraphDB()
+	if err != nil {
+		return nil
+	}
+	defer db.Close()
+
+	rows, err := db.QueryContext(ctx, "SELECT from_id, to_id, kind FROM edges LIMIT 10000")
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+
+	var out []store.Edge
+	for rows.Next() {
+		var e store.Edge
+		if err := rows.Scan(&e.FromID, &e.ToID, &e.Kind); err == nil {
+			out = append(out, e)
 		}
 	}
 	return out

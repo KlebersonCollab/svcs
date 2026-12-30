@@ -1,8 +1,8 @@
 # Project State & Context
 
 ## 🏁 Session Status
-- **Current Task**: Completed **`feat-21-finish-partial-gaps`** (all 6 partial audit items closed: transactional `CommitChangeSet`, rename shadowing, variadic/default/type contracts, deleted-file disk cleanup, CLI `config.json` & `--help` consistency).
-- **Progress**: All 21 features (`feat-00`–`feat-21`, `feat-13` Zig superseded) complete. `docs/diagnostics/svcs-gap-audit.html`: 18 fixed, 0 partial, 5 open.
+- **Current Task**: Completed **`feat-22-cockpit-visual-graph`** (interactive HTML5 `<canvas>` AST Graph view + `/api/graph` edges + Symbol Inspector in Cockpit UI).
+- **Progress**: All 22 features (`feat-00`–`feat-22`, `feat-13` Zig superseded) complete. Full Go suite (13/13), Node (6/6), Python (3/3), and SDD integrity pass.
 - **Next Steps**:
   1. Create initial Git commit (`git add` + `git commit`) when ready.
   2. Run `svcs init` and `svcs serve` to dogfood SVCS on its own repository.
