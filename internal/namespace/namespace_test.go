@@ -330,3 +330,32 @@ func TestPolyglotAddAndPatchSymbol(t *testing.T) {
 		t.Fatalf("expected patched symbol to match method render, got %s %s", patchedMethod.Kind, patchedMethod.Name)
 	}
 }
+
+func TestNamespaceRenameShadowsOldName(t *testing.T) {
+	ctx, st, mgr := setupTestEnv(t)
+
+	syms, err := graph.IndexFile(ctx, st, "calc.go", []byte("package calc\n\nfunc LegacySum(a, b int) int { return a + b }\n"))
+	if err != nil || len(syms) != 1 {
+		t.Fatalf("IndexFile: %v", err)
+	}
+
+	if _, err := mgr.Fork(ctx, "ns_rename", "cs_base"); err != nil {
+		t.Fatalf("Fork: %v", err)
+	}
+	if _, err := mgr.PatchSymbol(ctx, "ns_rename", syms[0].ID, "func ModernSum(a, b int) int { return a + b }\n"); err != nil {
+		t.Fatalf("PatchSymbol rename: %v", err)
+	}
+
+	oldHits, err := mgr.FindSymbolsByName(ctx, "ns_rename", "LegacySum")
+	if err != nil {
+		t.Fatalf("FindSymbolsByName(LegacySum): %v", err)
+	}
+	if len(oldHits) != 0 {
+		t.Fatalf("expected old name LegacySum to be shadowed in overlay, got %+v", oldHits)
+	}
+
+	newHits, err := mgr.FindSymbolsByName(ctx, "ns_rename", "ModernSum")
+	if err != nil || len(newHits) != 1 {
+		t.Fatalf("expected ModernSum in overlay, got %+v (err=%v)", newHits, err)
+	}
+}

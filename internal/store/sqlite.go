@@ -53,9 +53,16 @@ CREATE TABLE IF NOT EXISTS changesets (
 );
 `
 
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // SQLiteStore implements Store backed by SQLite in WAL mode.
 type SQLiteStore struct {
-	db *sql.DB
+	rawDB *sql.DB
+	db    sqlExecer
 }
 
 // OpenSQLite opens (or creates) a SQLite database in WAL mode with foreign keys enabled.
@@ -76,11 +83,31 @@ func OpenSQLite(ctx context.Context, dbPath string) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
 
-	return &SQLiteStore{db: db}, nil
+	return &SQLiteStore{rawDB: db, db: db}, nil
 }
 
 func (s *SQLiteStore) Close() error {
-	return s.db.Close()
+	return s.rawDB.Close()
+}
+
+// WithTx executes fn inside a single SQLite transaction.
+func (s *SQLiteStore) WithTx(ctx context.Context, fn func(Store) error) error {
+	if s.rawDB == nil {
+		return errors.New("sqlite store has no underlying db")
+	}
+	tx, err := s.rawDB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	txStore := &SQLiteStore{rawDB: s.rawDB, db: tx}
+	if err := fn(txStore); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
+	}
+	return nil
 }
 
 func (s *SQLiteStore) JournalMode(ctx context.Context) (string, error) {

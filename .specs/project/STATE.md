@@ -1,8 +1,8 @@
 # Project State & Context
 
 ## 🏁 Session Status
-- **Current Task**: Completed **Remediation Phases 1–4** (`feat-17` MCP History/Namespace Lifecycle, `feat-18` Bridge Sync/Init Safety, `feat-19` Polyglot Namespaces/Contracts, `feat-20` Polyglot Sandbox/Config/UI).
-- **Progress**: All 20 features (`feat-00`–`feat-20`, with `feat-13` Zig superseded) complete. Full Go suite (13/13 packages), Node hook tests (6/6), Python SDK tests (3/3), `.svcs/bin/svcs.exe` build, and SDD integrity pass.
+- **Current Task**: Completed **`feat-21-finish-partial-gaps`** (all 6 partial audit items closed: transactional `CommitChangeSet`, rename shadowing, variadic/default/type contracts, deleted-file disk cleanup, CLI `config.json` & `--help` consistency).
+- **Progress**: All 21 features (`feat-00`–`feat-21`, `feat-13` Zig superseded) complete. `docs/diagnostics/svcs-gap-audit.html`: 18 fixed, 0 partial, 5 open.
 - **Next Steps**:
   1. Create initial Git commit (`git add` + `git commit`) when ready.
   2. Run `svcs init` and `svcs serve` to dogfood SVCS on its own repository.

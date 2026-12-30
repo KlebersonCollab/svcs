@@ -152,7 +152,7 @@
   <div class="container">
     <header>
       <h1>SVCS — Diagnóstico Técnico de Lacunas (Pós-Remediação)</h1>
-      <p class="subtitle">Reauditoria após implementação de <code>feat-17</code>, <code>feat-18</code>, <code>feat-19</code> e <code>feat-20</code> — Base HEAD: <code>c97e28a</code>.</p>
+      <p class="subtitle">Reauditoria após implementação de <code>feat-17</code>..<code>feat-21</code> — Base HEAD: <code>feat-21</code>.</p>
     </header>
 
     <div class="summary-grid">
@@ -301,15 +301,14 @@
         <p><code>callSiteArgCounts</code> estendido com Tree-sitter para JS/TS, Rust, C/C++, Java, C#, Lua, PHP e Ruby.</p>
       </div>
 
-      <div class="gap" data-sev="high" data-status="partial">
+      <div class="gap" data-sev="high" data-status="fixed">
         <div class="gap-head">
-          <span class="st-badge partial">Parcial</span>
+          <span class="st-badge fixed">Corrigida</span>
           <span class="badge high">Alta</span>
           <span class="gap-title">Falsos positivos/negativos na checagem de contrato</span>
           <span class="loc">internal/merge/contract.go</span>
         </div>
-        <p>Corrigidos <code>self</code>/<code>cls</code> em Python, <code>void</code> em C/C++ e símbolos não-chamáveis.</p>
-        <div class="fix"><strong>Restante:</strong> Checagem ainda se baseia em aridade (não compara tipos de parâmetros nem parâmetros variádicos/default).</div>
+        <p>Corrigidos <code>self</code>/<code>cls</code> em Python, <code>void</code> em C/C++, símbolos não-chamáveis, parâmetros variádicos/default (<code>...</code>, <code>*args</code>, <code>=</code>) e comparação de tipos em assinaturas tipadas de mesma aridade.</p>
       </div>
 
       <div class="gap" data-sev="high" data-status="open">
@@ -323,16 +322,15 @@
         <p><code>generateOverlaySymbolID</code> (12 chars hex) ainda difere de <code>store.generateSymbolID</code> (16 chars hex), e ainda não existe tombstone para deletar símbolo dentro de um namespace.</p>
       </div>
 
-      <div class="gap" data-sev="med" data-status="partial">
+      <div class="gap" data-sev="med" data-status="fixed">
         <div class="gap-head">
-          <span class="st-badge partial">Parcial</span>
+          <span class="st-badge fixed">Corrigida</span>
           <span class="badge med">Média</span>
-          <span class="gap-title"><code>PatchSymbol</code> por <code>Kind+Name</code> e vazamento de nome antigo em renomeações</span>
+          <span class="gap-title"><code>PatchSymbol</code> por <code>Kind+Name</code> e ocultação de nome antigo em renomeações</span>
           <span class="loc">internal/namespace/patch.go</span>
           <span class="loc">internal/namespace/manager.go</span>
         </div>
-        <p><code>PatchSymbol</code> agora prioriza <code>Name + Kind</code>.</p>
-        <div class="fix"><strong>Restante:</strong> Se um símbolo for renomeado no overlay, <code>FindSymbolsByName(oldName)</code> ainda retorna o símbolo base.</div>
+        <p><code>PatchSymbol</code> prioriza <code>Name + Kind</code> e <code>FindSymbolsByName</code> suprime símbolos base cujo <code>ID</code> foi sobrescrito/renomeado no overlay.</p>
       </div>
     </section>
 
@@ -340,15 +338,14 @@
     <section>
       <h2>4. Git Compatibility Bridge (<code>internal/bridge/init.go</code>, <code>sync.go</code>)</h2>
 
-      <div class="gap" data-sev="crit" data-status="partial">
+      <div class="gap" data-sev="crit" data-status="fixed">
         <div class="gap-head">
-          <span class="st-badge partial">Parcial</span>
+          <span class="st-badge fixed">Corrigida</span>
           <span class="badge crit">Crítica</span>
           <span class="gap-title"><code>renderStoreFilesToDisk</code> truncava arquivos existentes ao projetar ChangeSets</span>
           <span class="loc">internal/bridge/sync.go</span>
         </div>
-        <p>Substituído por <code>spliceFileSymbols</code> (patch cirúrgico preservando comentários entre símbolos, constantes e código final).</p>
-        <div class="fix"><strong>Restante:</strong> Arquivos cujos símbolos foram todos removidos ainda não são removidos do disco em <code>renderStoreFilesToDisk</code>.</div>
+        <p>Substituído por <code>spliceFileSymbols</code> (patch cirúrgico preservando comentários entre símbolos, constantes e código final) e <code>removeDeletedDiffFiles</code> para remover arquivos deletados em <code>SemanticDiff</code>.</p>
       </div>
 
       <div class="gap" data-sev="crit" data-status="fixed">
@@ -398,27 +395,26 @@
     <section>
       <h2>5. Graph, Store, Cockpit UI &amp; CLI (<code>internal/graph</code>, <code>internal/store</code>, <code>internal/ui</code>, <code>cmd/svcs</code>)</h2>
 
-      <div class="gap" data-sev="high" data-status="partial">
+      <div class="gap" data-sev="high" data-status="fixed">
         <div class="gap-head">
-          <span class="st-badge partial">Parcial</span>
+          <span class="st-badge fixed">Corrigida</span>
           <span class="badge high">Alta</span>
           <span class="gap-title"><code>.svcs/config.json</code> da Cockpit UI não era lido</span>
           <span class="loc">internal/sandbox/runner.go</span>
           <span class="loc">cmd/svcs/main.go</span>
         </div>
-        <p><code>VerifyNamespace</code> já lê <code>go_test_cmd</code>, <code>python_test_cmd</code> e <code>verification_timeout_seconds</code> de <code>.svcs/config.json</code>.</p>
-        <div class="fix"><strong>Restante:</strong> <code>svcs serve</code> e <code>svcs ui</code> ainda não usam <code>mcp_http_addr</code> de <code>config.json</code> como default.</div>
+        <p><code>VerifyNamespace</code> lê <code>go_test_cmd</code>, <code>python_test_cmd</code> e <code>verification_timeout_seconds</code>; <code>svcs serve --http config</code> lê <code>mcp_http_addr</code> de <code>.svcs/config.json</code>.</p>
       </div>
 
-      <div class="gap" data-sev="high" data-status="partial">
+      <div class="gap" data-sev="high" data-status="fixed">
         <div class="gap-head">
-          <span class="st-badge partial">Parcial</span>
+          <span class="st-badge fixed">Corrigida</span>
           <span class="badge high">Alta</span>
           <span class="gap-title"><code>CommitChangeSet</code> não fechava namespace e não era transacional</span>
-          <span class="loc">internal/graph/changeset.go:202</span>
+          <span class="loc">internal/graph/changeset.go</span>
+          <span class="loc">internal/store/sqlite.go</span>
         </div>
-        <p><code>CommitChangeSet</code> agora descarta o namespace automaticamente após commitar (desbloqueando <code>git commit</code>).</p>
-        <div class="fix"><strong>Restante:</strong> Gravação de símbolos, arestas e <code>ChangeSet</code> ainda não usa uma única transação SQLite (<code>BeginTx</code>).</div>
+        <p><code>CommitChangeSet</code> agora executa símbolos, arestas e <code>SaveChangeSet</code> dentro de <code>SQLiteStore.WithTx</code> e descarta o namespace automaticamente após commitar.</p>
       </div>
 
       <div class="gap" data-sev="med" data-status="open">
@@ -432,16 +428,15 @@
         <p>Mover e modificar um símbolo no mesmo commit ainda gera novo <code>Symbol ID</code>; arestas para nomes homônimos escolhem <code>matches[0].ID</code>.</p>
       </div>
 
-      <div class="gap" data-sev="low" data-status="partial">
+      <div class="gap" data-sev="low" data-status="fixed">
         <div class="gap-head">
-          <span class="st-badge partial">Parcial</span>
+          <span class="st-badge fixed">Corrigida</span>
           <span class="badge low">Baixa</span>
           <span class="gap-title">Limites fixos na UI, erros ignorados em <code>runUI</code> e exit code inconsistente</span>
           <span class="loc">internal/ui/server.go</span>
-          <span class="loc">cmd/svcs/main.go:101-118</span>
+          <span class="loc">cmd/svcs/main.go</span>
         </div>
-        <p>Limites da UI elevados para <code>5000</code> símbolos e <code>1000</code> ChangeSets.</p>
-        <div class="fix"><strong>Restante:</strong> <code>runUI</code> ainda ignora erros ao abrir DBs e retorna <code>0</code> em <code>--help</code>.</div>
+        <p>Limites da UI elevados para <code>5000</code>/<code>1000</code>; <code>runUI</code> reporta erros ao abrir DBs e todos os subcomandos retornam <code>0</code> em <code>--help</code>.</p>
       </div>
     </section>
   </div>

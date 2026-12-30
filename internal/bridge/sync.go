@@ -110,6 +110,9 @@ func Sync(ctx context.Context, repoDir string, opts SyncOptions) (SyncResult, er
 		if err := renderStoreFilesToDisk(ctx, st, dbPath, repoDir); err != nil {
 			return SyncResult{}, err
 		}
+		if err := removeDeletedDiffFiles(ctx, st, cs.SemanticDiff, repoDir); err != nil {
+			return SyncResult{}, err
+		}
 
 		if _, err := gitOutput(repoDir, "add", "-A"); err != nil {
 			return SyncResult{}, err
@@ -377,4 +380,28 @@ func pruneDeletedFile(ctx context.Context, st store.Store, filePath string) (boo
 		}
 	}
 	return true, nil
+}
+
+func removeDeletedDiffFiles(ctx context.Context, st store.Store, semanticDiff, repoDir string) error {
+	var diffEntries []struct {
+		Action   string `json:"action"`
+		FilePath string `json:"file_path"`
+	}
+	if err := json.Unmarshal([]byte(semanticDiff), &diffEntries); err != nil {
+		return nil
+	}
+	for _, entry := range diffEntries {
+		if entry.Action != "deleted" || entry.FilePath == "" {
+			continue
+		}
+		syms, err := st.ListSymbolsByFile(ctx, entry.FilePath)
+		if err != nil || len(syms) > 0 {
+			continue
+		}
+		target := filepath.Join(repoDir, filepath.FromSlash(entry.FilePath))
+		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }

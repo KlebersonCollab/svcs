@@ -331,3 +331,56 @@ func TestCheckCallerContractPolyglotJSTSRust(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckCallerContractVariadicDefaultAndTypes(t *testing.T) {
+	// 1. Go variadic parameter allows 1+ arguments without false positive.
+	goCaller := store.Symbol{
+		ID:       "sym_go_caller",
+		Name:     "Run",
+		Language: "go",
+		Body:     "package p\nfunc Run() { Log(\"ok\", 1, 2) }",
+	}
+	goCallee := store.Symbol{
+		ID:        "sym_go_log",
+		Name:      "Log",
+		Language:  "go",
+		Signature: "func Log(msg string, args ...any)",
+	}
+	if conflict := merge.CheckCallerContract(goCaller, "func Log(msg string)", goCallee); conflict != nil {
+		t.Fatalf("expected nil conflict for Go variadic call, got %+v", conflict)
+	}
+
+	// 2. Python default parameter allows omitting optional arg.
+	pyCaller := store.Symbol{
+		ID:       "sym_py_caller",
+		Name:     "run",
+		Language: "python",
+		Body:     "def run():\n    return greet('ada')\n",
+	}
+	pyCallee := store.Symbol{
+		ID:        "sym_py_greet",
+		Name:      "greet",
+		Language:  "python",
+		Signature: "def greet(name, prefix='hi')",
+	}
+	if conflict := merge.CheckCallerContract(pyCaller, "def greet(name)", pyCallee); conflict != nil {
+		t.Fatalf("expected nil conflict for Python default param, got %+v", conflict)
+	}
+
+	// 3. Same arity but changed parameter type in Go triggers ContractConflict.
+	goTypeCaller := store.Symbol{
+		ID:       "sym_go_type_caller",
+		Name:     "Run",
+		Language: "go",
+		Body:     "package p\nfunc Run() int { return Calc(10) }",
+	}
+	goTypeCallee := store.Symbol{
+		ID:        "sym_go_calc",
+		Name:      "Calc",
+		Language:  "go",
+		Signature: "func Calc(x string) int",
+	}
+	if conflict := merge.CheckCallerContract(goTypeCaller, "func Calc(x int) int", goTypeCallee); conflict == nil {
+		t.Fatalf("expected ContractConflict when Go parameter type changes from int to string")
+	}
+}

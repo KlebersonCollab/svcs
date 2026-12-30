@@ -51,7 +51,7 @@ func CheckCallerContract(caller store.Symbol, oldCalleeSig string, newCallee sto
 		return nil
 	}
 
-	expectedParams, hasParams := signatureParamCount(newCallee.Signature, newCallee.Language)
+	minParams, maxParams, variadic, hasParams := signatureParamSpec(newCallee.Signature, newCallee.Language)
 	if !hasParams {
 		// Non-callable symbol (struct, interface, class, table, etc. without a parameter list).
 		return nil
@@ -60,7 +60,7 @@ func CheckCallerContract(caller store.Symbol, oldCalleeSig string, newCallee sto
 
 	if len(argCounts) > 0 {
 		for _, argc := range argCounts {
-			if argc != expectedParams {
+			if argc < minParams || (!variadic && argc > maxParams) {
 				return &ContractConflict{
 					CallerID:     caller.ID,
 					CallerName:   caller.Name,
@@ -68,8 +68,19 @@ func CheckCallerContract(caller store.Symbol, oldCalleeSig string, newCallee sto
 					CalleeName:   newCallee.Name,
 					OldSignature: oldCalleeSig,
 					NewSignature: newCallee.Signature,
-					Reason:       fmt.Sprintf("call to %s passes %d argument(s), expected %d for %q", newCallee.Name, argc, expectedParams, newCallee.Signature),
+					Reason:       fmt.Sprintf("call to %s passes %d argument(s), expected %d..%d for %q", newCallee.Name, argc, minParams, maxParams, newCallee.Signature),
 				}
+			}
+		}
+		if signatureTypesChanged(oldCalleeSig, newCallee.Signature, newCallee.Language) {
+			return &ContractConflict{
+				CallerID:     caller.ID,
+				CallerName:   caller.Name,
+				CalleeID:     newCallee.ID,
+				CalleeName:   newCallee.Name,
+				OldSignature: oldCalleeSig,
+				NewSignature: newCallee.Signature,
+				Reason:       fmt.Sprintf("parameter or return types of %s changed from %q to %q", newCallee.Name, oldCalleeSig, newCallee.Signature),
 			}
 		}
 		return nil
@@ -86,33 +97,14 @@ func CheckCallerContract(caller store.Symbol, oldCalleeSig string, newCallee sto
 	}
 }
 
-func signatureParamCount(sig, lang string) (int, bool) {
-	s := strings.TrimSpace(sig)
-	openIdx := strings.IndexByte(s, '(')
-	if openIdx < 0 {
-		return 0, false
+func signatureParamSpec(sig, lang string) (minParams, maxParams int, variadic, ok bool) {
+	openIdx, closeIdx, found := findParamParens(sig, lang)
+	if !found {
+		return 0, 0, false, false
 	}
-	// Skip Go method receiver "(r *Type)" before the method name and parameter list.
-	if lang == "go" && strings.HasPrefix(s, "func (") {
-		recvEnd := findMatchingParen(s, openIdx)
-		if recvEnd < 0 {
-			return 0, false
-		}
-		rest := s[recvEnd+1:]
-		nextOpen := strings.IndexByte(rest, '(')
-		if nextOpen < 0 {
-			return 0, false
-		}
-		openIdx = recvEnd + 1 + nextOpen
-	}
-
-	closeIdx := findMatchingParen(s, openIdx)
-	if closeIdx < 0 {
-		return 0, false
-	}
-	inner := strings.TrimSpace(s[openIdx+1 : closeIdx])
+	inner := strings.TrimSpace(sig[openIdx+1 : closeIdx])
 	if inner == "" {
-		return 0, true
+		return 0, 0, false, true
 	}
 
 	parts := splitTopLevelCommas(inner)
@@ -127,7 +119,96 @@ func signatureParamCount(sig, lang string) (int, bool) {
 	} else if (lang == "c" || lang == "cpp") && len(parts) == 1 && strings.TrimSpace(parts[0]) == "void" {
 		parts = nil
 	}
-	return len(parts), true
+
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if strings.Contains(p, "...") || (lang == "python" && strings.HasPrefix(p, "*")) {
+			variadic = true
+			continue
+		}
+		if strings.Contains(p, "=") {
+			maxParams++
+			continue
+		}
+		minParams++
+		maxParams++
+	}
+	return minParams, maxParams, variadic, true
+}
+
+func findParamParens(sig, lang string) (openIdx, closeIdx int, ok bool) {
+	s := strings.TrimSpace(sig)
+	openIdx = strings.IndexByte(s, '(')
+	if openIdx < 0 {
+		return 0, 0, false
+	}
+	// Skip Go method receiver "(r *Type)" before the method name and parameter list.
+	if lang == "go" && strings.HasPrefix(s, "func (") {
+		recvEnd := findMatchingParen(s, openIdx)
+		if recvEnd < 0 {
+			return 0, 0, false
+		}
+		rest := s[recvEnd+1:]
+		nextOpen := strings.IndexByte(rest, '(')
+		if nextOpen < 0 {
+			return 0, 0, false
+		}
+		openIdx = recvEnd + 1 + nextOpen
+	}
+	closeIdx = findMatchingParen(s, openIdx)
+	if closeIdx < 0 {
+		return 0, 0, false
+	}
+	return openIdx, closeIdx, true
+}
+
+func signatureTypesChanged(oldSig, newSig, lang string) bool {
+	if lang != "go" && lang != "rust" && lang != "typescript" && lang != "java" && lang != "csharp" && lang != "c" && lang != "cpp" {
+		return false
+	}
+	oOpen, oClose, ok1 := findParamParens(oldSig, lang)
+	nOpen, nClose, ok2 := findParamParens(newSig, lang)
+	if !ok1 || !ok2 {
+		return false
+	}
+	oRet := normalizeWhitespace(oldSig[oClose+1:])
+	nRet := normalizeWhitespace(newSig[nClose+1:])
+	if oRet != nRet {
+		return true
+	}
+	oParts := splitTopLevelCommas(strings.TrimSpace(oldSig[oOpen+1 : oClose]))
+	nParts := splitTopLevelCommas(strings.TrimSpace(newSig[nOpen+1 : nClose]))
+	if len(oParts) != len(nParts) {
+		return false
+	}
+	for i := range oParts {
+		if extractParamType(oParts[i], lang) != extractParamType(nParts[i], lang) {
+			return true
+		}
+	}
+	return false
+}
+
+func extractParamType(param, lang string) string {
+	p := normalizeWhitespace(param)
+	if lang == "typescript" || lang == "rust" {
+		if idx := strings.IndexByte(p, ':'); idx >= 0 {
+			return strings.TrimSpace(p[idx+1:])
+		}
+		return p
+	}
+	// Go, C, C++, Java, C#: type is either the last token(s) after name (Go) or all tokens except last identifier (C/Java/C#).
+	fields := strings.Fields(p)
+	if len(fields) <= 1 {
+		return p
+	}
+	if lang == "go" {
+		return strings.Join(fields[1:], " ")
+	}
+	return strings.Join(fields[:len(fields)-1], " ")
 }
 
 func findMatchingParen(s string, openIdx int) int {

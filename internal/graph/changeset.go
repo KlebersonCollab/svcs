@@ -182,22 +182,33 @@ func CommitChangeSet(ctx context.Context, mgr *namespace.Manager, intentID strin
 	}
 
 	base := mgr.BaseStore()
-	for _, sym := range overlaySyms {
-		if _, err := base.UpsertSymbol(ctx, sym); err != nil {
-			return store.ChangeSet{}, fmt.Errorf("apply symbol %s: %w", sym.ID, err)
+	applyAll := func(target store.Store) error {
+		for _, sym := range overlaySyms {
+			if _, err := target.UpsertSymbol(ctx, sym); err != nil {
+				return fmt.Errorf("apply symbol %s: %w", sym.ID, err)
+			}
+			if err := target.DeleteEdgesFrom(ctx, sym.ID); err != nil {
+				return fmt.Errorf("clear edges for %s: %w", sym.ID, err)
+			}
 		}
-		if err := base.DeleteEdgesFrom(ctx, sym.ID); err != nil {
-			return store.ChangeSet{}, fmt.Errorf("clear edges for %s: %w", sym.ID, err)
+		for _, edge := range overlayEdges {
+			if err := target.AddEdge(ctx, edge); err != nil {
+				return fmt.Errorf("apply edge %s->%s: %w", edge.FromID, edge.ToID, err)
+			}
 		}
-	}
-	for _, edge := range overlayEdges {
-		if err := base.AddEdge(ctx, edge); err != nil {
-			return store.ChangeSet{}, fmt.Errorf("apply edge %s->%s: %w", edge.FromID, edge.ToID, err)
-		}
+		return target.SaveChangeSet(ctx, cs)
 	}
 
-	if err := base.SaveChangeSet(ctx, cs); err != nil {
-		return store.ChangeSet{}, err
+	if txRunner, ok := base.(interface {
+		WithTx(context.Context, func(store.Store) error) error
+	}); ok {
+		if err := txRunner.WithTx(ctx, applyAll); err != nil {
+			return store.ChangeSet{}, err
+		}
+	} else {
+		if err := applyAll(base); err != nil {
+			return store.ChangeSet{}, err
+		}
 	}
 	if err := mgr.Discard(ctx, intentID); err != nil && !errors.Is(err, namespace.ErrNamespaceNotFound) {
 		return store.ChangeSet{}, fmt.Errorf("discard committed namespace %s: %w", intentID, err)

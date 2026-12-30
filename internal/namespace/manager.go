@@ -258,6 +258,20 @@ func (m *Manager) FindSymbolsByName(ctx context.Context, intentID, name string) 
 	if err != nil {
 		return nil, err
 	}
+	if len(baseSyms) > 0 {
+		// Suppress any base symbol overridden (even if renamed) in this namespace overlay.
+		ovIDs, err := m.db.QueryContext(ctx, `SELECT id FROM namespace_symbols WHERE intent_id = ?`, intentID)
+		if err != nil {
+			return nil, fmt.Errorf("list overlay symbol ids: %w", err)
+		}
+		for ovIDs.Next() {
+			var ovID string
+			if scanErr := ovIDs.Scan(&ovID); scanErr == nil {
+				seen[ovID] = true
+			}
+		}
+		_ = ovIDs.Close()
+	}
 	for _, sym := range baseSyms {
 		if !seen[sym.ID] {
 			out = append(out, sym)

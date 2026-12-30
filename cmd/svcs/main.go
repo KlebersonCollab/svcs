@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -61,6 +62,9 @@ func runInit(args []string, out io.Writer) int {
 	requireGit := fs.Bool("require-git", false, "Fail if directory is not a Git repository")
 	noHooks := fs.Bool("no-hooks", false, "Skip installing default Antigravity lifecycle hooks in .agents/")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	dir := "."
@@ -84,6 +88,9 @@ func runSync(args []string, out io.Writer) int {
 	fs.SetOutput(out)
 	allowUnverified := fs.Bool("allow-unverified", false, "Allow syncing unverified ChangeSets")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
 	}
 	dir := "."
@@ -115,14 +122,19 @@ func runUI(args []string, out io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	st, _ := store.OpenSQLite(ctx, filepath.Join(*dataDir, "svcs.db"))
-	if st != nil {
-		defer func() { _ = st.Close() }()
+	st, err := store.OpenSQLite(ctx, filepath.Join(*dataDir, "svcs.db"))
+	if err != nil {
+		fmt.Fprintf(out, "open store: %v\n", err)
+		return 1
 	}
-	mgr, _ := namespace.OpenManager(ctx, filepath.Join(*dataDir, "namespaces.db"), st)
-	if mgr != nil {
-		defer func() { _ = mgr.Close() }()
+	defer func() { _ = st.Close() }()
+
+	mgr, err := namespace.OpenManager(ctx, filepath.Join(*dataDir, "namespaces.db"), st)
+	if err != nil {
+		fmt.Fprintf(out, "open namespace manager: %v\n", err)
+		return 1
 	}
+	defer func() { _ = mgr.Close() }()
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -174,11 +186,17 @@ func openBrowser(url string) {
 func runServe(args []string, out io.Writer) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(out)
-	httpAddr := fs.String("http", "", "Listen address for MCP Streamable HTTP (e.g. 127.0.0.1:8080); defaults to stdio")
+	httpAddr := fs.String("http", "", "Listen address for MCP Streamable HTTP (e.g. 127.0.0.1:8080, or 'config' to read mcp_http_addr from .svcs/config.json); defaults to stdio")
 	dataDir := fs.String("data-dir", ".svcs", "Directory for SVCS SQLite graph and namespace stores")
 	repoDir := fs.String("repo-dir", ".", "Repository root directory for namespace.verify workspaces")
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
+	}
+	if *httpAddr == "config" {
+		*httpAddr = loadMCPHTTPAddrFromConfig(*dataDir)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -238,4 +256,17 @@ func runServe(args []string, out io.Writer) int {
 		}
 		return 0
 	}
+}
+
+func loadMCPHTTPAddrFromConfig(dataDir string) string {
+	cfgPath := filepath.Join(dataDir, "config.json")
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return ui.DefaultConfig().MCPHTTPAddr
+	}
+	var cfg ui.Config
+	if err := json.Unmarshal(raw, &cfg); err != nil || cfg.MCPHTTPAddr == "" {
+		return ui.DefaultConfig().MCPHTTPAddr
+	}
+	return cfg.MCPHTTPAddr
 }
