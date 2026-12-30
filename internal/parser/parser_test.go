@@ -129,7 +129,7 @@ func TestParseFormattingInvarianceAndErrors(t *testing.T) {
 		t.Fatalf("ContentHash changed on formatting: %q != %q", r1.Symbols[0].ContentHash, r2.Symbols[0].ContentHash)
 	}
 
-	if _, err := parser.ParseFile(ctx, "bad.rb", []byte("def foo; end")); !errors.Is(err, parser.ErrUnsupportedLanguage) {
+	if _, err := parser.ParseFile(ctx, "bad.xyz", []byte("fn foo() {}")); !errors.Is(err, parser.ErrUnsupportedLanguage) {
 		t.Fatalf("expected ErrUnsupportedLanguage, got %v", err)
 	}
 	if _, err := parser.ParseFile(ctx, "broken.go", []byte("package p\nfunc Broken( {")); !errors.Is(err, parser.ErrSyntaxParse) {

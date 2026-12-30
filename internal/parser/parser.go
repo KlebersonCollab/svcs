@@ -55,6 +55,18 @@ func ParseFile(ctx context.Context, filePath string, src []byte) (ParseResult, e
 		return parseTS(ctx, filePath, src, true)
 	case ".lua":
 		return parseLua(ctx, filePath, src)
+	case ".java":
+		return parseJava(ctx, filePath, src)
+	case ".cs":
+		return parseCSharp(ctx, filePath, src)
+	case ".php":
+		return parsePHP(ctx, filePath, src)
+	case ".rb":
+		return parseRuby(ctx, filePath, src)
+	case ".sql":
+		return parseSQL(ctx, filePath, src)
+	case ".sh", ".bash":
+		return parseBash(ctx, filePath, src)
 	default:
 		return ParseResult{}, fmt.Errorf("%w: %s", ErrUnsupportedLanguage, ext)
 	}
