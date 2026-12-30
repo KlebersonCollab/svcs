@@ -1,72 +1,72 @@
 {
   "sdd-context-gate": {
-    "enabled": true,
     "SessionStart": [
       {
-        "type": "command",
         "command": "node scripts/sdd-hook.js session-start",
-        "timeout": 10
+        "timeout": 10,
+        "type": "command"
       }
-    ]
-  },
-  "svcs-workflow-gate": {
-    "enabled": true,
-    "SessionStart": [
-      {
-        "type": "command",
-        "command": "node scripts/svcs-hook.js session-start",
-        "timeout": 10
-      }
-    ]
-  },
-  "sdd-tier1-safety-gate": {
-    "enabled": true,
-    "PreToolUse": [
-      {
-        "matcher": "run_command",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node scripts/sdd-hook.js pre-tool-use",
-            "timeout": 10
-          }
-        ]
-      }
-    ]
-  },
-  "svcs-namespace-commit-gate": {
-    "enabled": true,
-    "PreToolUse": [
-      {
-        "matcher": "run_command",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node scripts/svcs-hook.js pre-tool-use",
-            "timeout": 10
-          }
-        ]
-      }
-    ]
+    ],
+    "enabled": true
   },
   "sdd-drift-stop-gate": {
-    "enabled": true,
     "Stop": [
       {
-        "type": "command",
         "command": "node scripts/sdd-hook.js stop",
-        "timeout": 10
+        "timeout": 10,
+        "type": "command"
       }
-    ]
+    ],
+    "enabled": true
+  },
+  "sdd-tier1-safety-gate": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "node scripts/sdd-hook.js pre-tool-use",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "run_command"
+      }
+    ],
+    "enabled": true
+  },
+  "svcs-namespace-commit-gate": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "node scripts/svcs-hook.js pre-tool-use",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "run_command"
+      }
+    ],
+    "enabled": true
   },
   "svcs-sync-stop-gate": {
-    "enabled": true,
     "Stop": [
       {
-        "type": "command",
         "command": "node scripts/svcs-hook.js stop",
-        "timeout": 10
+        "timeout": 10,
+        "type": "command"
       }
-    ]
+    ],
+    "enabled": true
+  },
+  "svcs-workflow-gate": {
+    "SessionStart": [
+      {
+        "command": "node scripts/svcs-hook.js session-start",
+        "timeout": 10,
+        "type": "command"
+      }
+    ],
+    "enabled": true
   }
 }
