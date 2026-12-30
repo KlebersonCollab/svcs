@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -152,14 +153,23 @@ func TestServerInitializeAndToolsList(t *testing.T) {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
 
+	validToolNameRe := regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 	wantTools := map[string]bool{
-		"graph.query":    false,
-		"namespace.fork": false,
-		"symbol.patch":   false,
-		"merge.simulate": false,
-		"history.why":    false,
+		"graph_query":      false,
+		"namespace_fork":   false,
+		"symbol_patch":     false,
+		"merge_simulate":   false,
+		"history_why":      false,
+		"namespace_verify": false,
+		"namespace_commit": false,
 	}
 	for _, tool := range listResult.Tools {
+		if !validToolNameRe.MatchString(tool.Name) {
+			t.Fatalf("tool name %q violates ^[a-zA-Z0-9_-]{1,64}$", tool.Name)
+		}
+		if !validToolNameRe.MatchString("mcp_svcs_" + tool.Name) {
+			t.Fatalf("prefixed tool name %q violates ^[a-zA-Z0-9_-]{1,64}$", "mcp_svcs_"+tool.Name)
+		}
 		if _, ok := wantTools[tool.Name]; ok {
 			wantTools[tool.Name] = true
 		}
@@ -168,6 +178,49 @@ func TestServerInitializeAndToolsList(t *testing.T) {
 		if !seen {
 			t.Fatalf("missing tool %q in tools/list", name)
 		}
+	}
+}
+
+func TestServerToolCallsUnderscoreNames(t *testing.T) {
+	srv, _, _, _ := setupTestServer(t)
+
+	qResp := callRPC(t, srv, rpcRequest{
+		JSONRPC: "2.0",
+		ID:      301,
+		Method:  "tools/call",
+		Params: map[string]any{
+			"name": "graph_query",
+			"arguments": map[string]any{
+				"symbol": "Compute",
+				"depth":  1,
+			},
+		},
+	})
+	if qResp.Error != nil {
+		t.Fatalf("graph_query error: %+v", qResp.Error)
+	}
+	var qTool CallToolResult
+	if err := json.Unmarshal(qResp.Result, &qTool); err != nil {
+		t.Fatalf("unmarshal graph_query result: %v", err)
+	}
+	if qTool.IsError || len(qTool.Content) == 0 || !strings.Contains(qTool.Content[0].Text, "Helper") {
+		t.Fatalf("unexpected graph_query output: %+v", qTool)
+	}
+
+	fResp := callRPC(t, srv, rpcRequest{
+		JSONRPC: "2.0",
+		ID:      302,
+		Method:  "tools/call",
+		Params: map[string]any{
+			"name": "namespace_fork",
+			"arguments": map[string]any{
+				"intent_id":         "underscore-intent",
+				"base_changeset_id": "cs-1",
+			},
+		},
+	})
+	if fResp.Error != nil {
+		t.Fatalf("namespace_fork error: %+v", fResp.Error)
 	}
 }
 

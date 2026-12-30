@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/kleber/svcs/internal/graph"
 	"github.com/kleber/svcs/internal/merge"
@@ -40,7 +41,7 @@ type CallToolResult struct {
 func defaultTools() []ToolDefinition {
 	return []ToolDefinition{
 		{
-			Name:        "graph.query",
+			Name:        "graph_query",
 			Description: "Query the AST Graph subgraph surrounding a symbol name or ID.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -52,7 +53,7 @@ func defaultTools() []ToolDefinition {
 			},
 		},
 		{
-			Name:        "namespace.fork",
+			Name:        "namespace_fork",
 			Description: "Create an isolated Copy-on-Write Intent Namespace.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -64,7 +65,7 @@ func defaultTools() []ToolDefinition {
 			},
 		},
 		{
-			Name:        "symbol.patch",
+			Name:        "symbol_patch",
 			Description: "Validate and apply a semantic symbol patch inside an Intent Namespace.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -77,7 +78,7 @@ func defaultTools() []ToolDefinition {
 			},
 		},
 		{
-			Name:        "merge.simulate",
+			Name:        "merge_simulate",
 			Description: "Dry-run semantic merge between two Intent Namespaces using Optimistic Contract Locking.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -89,7 +90,7 @@ func defaultTools() []ToolDefinition {
 			},
 		},
 		{
-			Name:        "history.why",
+			Name:        "history_why",
 			Description: "Retrieve causal ChangeSet intent and verification proofs for a symbol or changeset.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -100,7 +101,7 @@ func defaultTools() []ToolDefinition {
 			},
 		},
 		{
-			Name:        "namespace.verify",
+			Name:        "namespace_verify",
 			Description: "Materialize an Ephemeral Workspace for an Intent Namespace, run affected subgraph tests, and return a VerificationProof.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -113,7 +114,7 @@ func defaultTools() []ToolDefinition {
 			},
 		},
 		{
-			Name:        "namespace.commit",
+			Name:        "namespace_commit",
 			Description: "Build and commit a 3-block ChangeSet from an Intent Namespace into the main AST Graph.",
 			InputSchema: map[string]any{
 				"type": "object",
@@ -131,8 +132,8 @@ func defaultTools() []ToolDefinition {
 }
 
 func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMessage) (CallToolResult, *RPCError) {
-	switch name {
-	case "graph.query":
+	switch strings.ReplaceAll(name, ".", "_") {
+	case "graph_query":
 		var args struct {
 			Symbol string `json:"symbol"`
 			Depth  *int   `json:"depth"`
@@ -156,7 +157,7 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		}
 		return toolJSONResult(sub)
 
-	case "namespace.fork":
+	case "namespace_fork":
 		if s.namespaces == nil {
 			return toolErrorResult(errors.New("namespace manager not configured")), nil
 		}
@@ -179,7 +180,7 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		}
 		return toolJSONResult(ns)
 
-	case "symbol.patch":
+	case "symbol_patch":
 		if s.namespaces == nil {
 			return toolErrorResult(errors.New("namespace manager not configured")), nil
 		}
@@ -203,7 +204,7 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		}
 		return toolJSONResult(sym)
 
-	case "merge.simulate":
+	case "merge_simulate":
 		if s.namespaces == nil {
 			return toolErrorResult(errors.New("namespace manager not configured")), nil
 		}
@@ -223,7 +224,7 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		}
 		return toolJSONResult(res)
 
-	case "history.why":
+	case "history_why":
 		var args struct {
 			Target      string `json:"target"`
 			SymbolID    string `json:"symbol_id"`
@@ -260,7 +261,7 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		}
 		return toolJSONResult(history)
 
-	case "namespace.verify":
+	case "namespace_verify":
 		if s.namespaces == nil {
 			return toolErrorResult(errors.New("namespace manager not configured")), nil
 		}
@@ -295,7 +296,7 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		}
 		return toolJSONResult(proof)
 
-	case "namespace.commit":
+	case "namespace_commit":
 		if s.namespaces == nil {
 			return toolErrorResult(errors.New("namespace manager not configured")), nil
 		}

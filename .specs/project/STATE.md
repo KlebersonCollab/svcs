@@ -1,8 +1,8 @@
 # Project State & Context
 
 ## 🏁 Session Status
-- **Current Task**: Completed **`feat-08-mcp-verify-and-commit`** (`namespace.verify` + `namespace.commit` over MCP) — `45/45` tasks complete across `feat-01`–`feat-08`.
-- **Progress**: 45/45 tasks complete (100%). All 13 Go packages, Python Plugin SDK tests, `.svcs/bin/svcs.exe` build, and `verify-sdd-integrity.js` pass.
+- **Current Task**: Completed **`feat-09-mcp-tool-names-underscore`** (underscore MCP tool names matching `^[a-zA-Z0-9_-]{1,64}$` + legacy dot-alias compatibility) — `49/49` tasks complete across `feat-01`–`feat-09`.
+- **Progress**: 49/49 tasks complete (100%). All 13 Go packages, Python Plugin SDK tests, `.svcs/bin/svcs.exe` build, and `verify-sdd-integrity.js` pass.
 - **Next Steps**:
   1. Create initial Git commit (`git add` + `git commit`) when ready.
   2. Run `svcs init` and `svcs serve` to dogfood SVCS on its own repository.

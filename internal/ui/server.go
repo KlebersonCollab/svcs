@@ -20,13 +20,13 @@ import (
 var staticFS embed.FS
 
 var defaultMCPTools = []string{
-	"graph.query",
-	"namespace.fork",
-	"symbol.patch",
-	"merge.simulate",
-	"history.why",
-	"namespace.verify",
-	"namespace.commit",
+	"graph_query",
+	"namespace_fork",
+	"symbol_patch",
+	"merge_simulate",
+	"history_why",
+	"namespace_verify",
+	"namespace_commit",
 }
 
 // Config represents persisted SVCS repository settings in .svcs/config.json.
