@@ -156,4 +156,35 @@ describe('svcs-hook', () => {
       fs.rmSync(repoDir, { recursive: true, force: true });
     }
   });
+
+  it('AC-1/AC-2 (feat-23): PreToolUse denies edit_file/write_file on supported code without open namespace, allows non-code and active-namespace edits', () => {
+    const repoNoNs = makeTempRepo({ withDB: true, openNamespaces: [] });
+    try {
+      const resDenied = handlePreToolUse({
+        workspacePaths: [repoNoNs],
+        toolCall: { name: 'edit_file', args: { Path: path.join(repoNoNs, 'internal', 'mcp', 'tools.go') } }
+      });
+      assert.equal(resDenied.decision, 'deny');
+      assert.match(resDenied.reason, /namespace_fork|graph_query/i);
+
+      const resMarkdown = handlePreToolUse({
+        workspacePaths: [repoNoNs],
+        toolCall: { name: 'write_file', args: { Path: path.join(repoNoNs, 'README.md') } }
+      });
+      assert.equal(resMarkdown.decision, 'allow');
+    } finally {
+      fs.rmSync(repoNoNs, { recursive: true, force: true });
+    }
+
+    const repoWithNs = makeTempRepo({ withDB: true, openNamespaces: ['feat-x'] });
+    try {
+      const resAllowed = handlePreToolUse({
+        workspacePaths: [repoWithNs],
+        toolCall: { name: 'edit_file', args: { Path: path.join(repoWithNs, 'app.py') } }
+      });
+      assert.equal(resAllowed.decision, 'allow');
+    } finally {
+      fs.rmSync(repoWithNs, { recursive: true, force: true });
+    }
+  });
 });

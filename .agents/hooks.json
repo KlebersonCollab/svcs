@@ -45,6 +45,26 @@
           }
         ],
         "matcher": "run_command"
+      },
+      {
+        "hooks": [
+          {
+            "command": "node scripts/svcs-hook.js pre-tool-use",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "edit_file"
+      },
+      {
+        "hooks": [
+          {
+            "command": "node scripts/svcs-hook.js pre-tool-use",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "write_file"
       }
     ],
     "enabled": true

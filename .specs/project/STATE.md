@@ -1,8 +1,8 @@
 # Project State & Context
 
 ## 🏁 Session Status
-- **Current Task**: Completed **`feat-22-cockpit-visual-graph`** (interactive HTML5 `<canvas>` AST Graph view + `/api/graph` edges + Symbol Inspector in Cockpit UI).
-- **Progress**: All 22 features (`feat-00`–`feat-22`, `feat-13` Zig superseded) complete. Full Go suite (13/13), Node (6/6), Python (3/3), and SDD integrity pass.
+- **Current Task**: Completed **`feat-23-svcs-edit-hook-gate`** (`PreToolUse` gate on `edit_file`/`write_file` for all 14 SVCS-supported languages requiring an active `Intent Namespace`).
+- **Progress**: All 23 features (`feat-00`–`feat-23`, `feat-13` Zig superseded) complete. `svcs-hook.test.js` (7/7), Go suite, Python SDK (3/3), and SDD integrity pass.
 - **Next Steps**:
   1. Create initial Git commit (`git add` + `git commit`) when ready.
   2. Run `svcs init` and `svcs serve` to dogfood SVCS on its own repository.

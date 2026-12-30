@@ -36,6 +36,26 @@ func defaultSVCSHookEntries() map[string]any {
 						},
 					},
 				},
+				{
+					"matcher": "edit_file",
+					"hooks": []map[string]any{
+						{
+							"type":    "command",
+							"command": "node scripts/svcs-hook.js pre-tool-use",
+							"timeout": 10,
+						},
+					},
+				},
+				{
+					"matcher": "write_file",
+					"hooks": []map[string]any{
+						{
+							"type":    "command",
+							"command": "node scripts/svcs-hook.js pre-tool-use",
+							"timeout": 10,
+						},
+					},
+				},
 			},
 		},
 		"svcs-sync-stop-gate": map[string]any{

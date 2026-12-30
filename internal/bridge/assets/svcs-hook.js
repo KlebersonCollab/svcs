@@ -131,6 +131,12 @@ function handleSessionStart(payload = {}, options = {}) {
   };
 }
 
+const SUPPORTED_CODE_EXTS = new Set([
+  '.go', '.py', '.c', '.h', '.cpp', '.cc', '.cxx', '.hpp', '.hh', '.hxx',
+  '.rs', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx',
+  '.lua', '.java', '.cs', '.php', '.rb', '.sql', '.sh', '.bash'
+]);
+
 function handlePreToolUse(payload = {}, options = {}) {
   const rootDir = resolveRootDir(payload, options);
   const toolCall = payload && payload.toolCall;
@@ -139,11 +145,36 @@ function handlePreToolUse(payload = {}, options = {}) {
   }
 
   const toolName = String(toolCall.name || '').toLowerCase();
+  const args = toolCall.args || {};
+
+  if (toolName === 'edit_file' || toolName === 'write_file') {
+    const svcsDbPath = path.join(rootDir, '.svcs', 'svcs.db');
+    if (!fs.existsSync(svcsDbPath)) {
+      return { decision: 'allow' };
+    }
+    const targetPath = String(args.Path || args.path || '');
+    const normalized = targetPath.replace(/\\/g, '/');
+    if (!targetPath || normalized.includes('/.agents/') || normalized.startsWith('.agents/')) {
+      return { decision: 'allow' };
+    }
+    const ext = path.extname(targetPath).toLowerCase();
+    if (!SUPPORTED_CODE_EXTS.has(ext)) {
+      return { decision: 'allow' };
+    }
+    const openNamespaces = listOpenNamespaces(rootDir);
+    if (openNamespaces.length === 0) {
+      return {
+        decision: 'deny',
+        reason: `🧭 [SVCS EDIT GATE] Before editing "${path.basename(targetPath)}" (${ext}), inspect dependencies with graph_query and open an isolated workspace with namespace_fork (or patch via symbol_patch -> namespace_verify -> namespace_commit).`
+      };
+    }
+    return { decision: 'allow' };
+  }
+
   if (toolName !== 'run_command') {
     return { decision: 'allow' };
   }
 
-  const args = toolCall.args || {};
   const cmdLine = String(args.CommandLine || args.command || '');
   if (!/\bgit\s+commit\b/i.test(cmdLine)) {
     return { decision: 'allow' };
