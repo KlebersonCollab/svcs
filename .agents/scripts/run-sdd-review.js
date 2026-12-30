@@ -184,6 +184,36 @@ ${acRows}
 }
 
 /**
+ * Detects the appropriate test runner command for the repository.
+ * @param {string} repoRoot
+ * @returns {string}
+ */
+function detectTestCommand(repoRoot = REPO_ROOT) {
+  const pkgPath = path.join(repoRoot, 'package.json');
+  if (fs.existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+      if (pkg.scripts && pkg.scripts.test) {
+        return 'npm test';
+      }
+    } catch (e) {
+      // ignore malformed package.json
+    }
+  }
+
+  const goModPath = path.join(repoRoot, 'go.mod');
+  if (fs.existsSync(goModPath)) {
+    const winHelper = path.join(repoRoot, 'scripts', 'svcs-dev.ps1');
+    if (process.platform === 'win32' && fs.existsSync(winHelper)) {
+      return 'powershell -NoProfile -ExecutionPolicy Bypass -File scripts/svcs-dev.ps1 -Task test';
+    }
+    return 'go test -count=1 ./...';
+  }
+
+  return 'npm test';
+}
+
+/**
  * Executes full review audit
  * @param {string} featureId
  * @param {object} options
@@ -201,7 +231,7 @@ function runReview(featureId, options = {}) {
     },
     {
       name: 'Unit & Integration Tests',
-      command: 'npm test'
+      command: detectTestCommand(REPO_ROOT)
     }
   ];
 
@@ -344,6 +374,7 @@ module.exports = {
   runSensorCommand,
   auditTestImmutability,
   parseSpecMatrix,
+  detectTestCommand,
   generateReport,
   runReview
 };

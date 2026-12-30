@@ -1,8 +1,8 @@
 # Project State & Context
 
 ## 🏁 Session Status
-- **Current Task**: Completed **`feat-28-fix-go-type-sync`** (restored 21 Go files corrupted by `c4ff25f`, fixed `extractGoType` in `internal/parser/go_adapter.go` to preserve `type ` on standalone declarations, and scoped `renderStoreFilesToDisk` in `internal/bridge/sync.go` to changed files in `SemanticDiff`).
-- **Progress**: `feat-00`–`feat-28` (`feat-13` Zig superseded) complete. `.\scripts\svcs-dev.ps1 -Task all` (13/13 Go packages), `svcs-hook.test.js` (7/7), and SDD integrity pass.
+- **Current Task**: Completed **`feat-29-sdd-review-go-and-roadmap`** (added Go test runner detection to `.agents/scripts/run-sdd-review.js` with unit tests and marked `M1`–`M5` complete in `.specs/project/ROADMAP.md`).
+- **Progress**: `feat-00`–`feat-29` (`feat-13` Zig superseded) complete. `.\scripts\svcs-dev.ps1 -Task all` (13/13 Go packages), `svcs-hook.test.js` (7/7), `run-sdd-review.test.js` (3/3), Python SDK (3/3), and `run-sdd-review.js` pass.
 - **Next Steps**:
   1. Dogfood SVCS (`namespace_fork` → `symbol_patch` → `namespace_verify` → `namespace_commit` → `.\.svcs\bin\svcs.exe sync`) on subsequent edits.
 
