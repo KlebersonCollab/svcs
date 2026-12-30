@@ -95,11 +95,12 @@ This file is NEVER overwritten by `rulebook init` or `rulebook update`.
 
 ## SVCS Semantic VCS Workflow (When `svcs` MCP Tools Are Loaded)
 
-When the `svcs` MCP server tools (`graph_query`, `namespace_fork`, `symbol_patch`, `merge_simulate`, `namespace_verify`, `namespace_commit`, `history_why`) are available in the session:
-1. **Context Retrieval**: Prefer `graph_query(symbol, depth)` over reading entire files when exploring Go/Python symbol dependencies, and `history_why(target)` to check prior intents/invariants before changing a symbol.
-2. **Isolated Parallel Edits**: Fork an ephemeral `Intent Namespace` via `namespace_fork(intent_id)` and apply syntax-checked symbol edits with `symbol_patch`.
-3. **Contract & Sandbox Verification**: Run `merge_simulate(ns_a, ns_b)` when merging parallel namespaces and `namespace_verify(intent_id)` to obtain a `VerificationProof` before `namespace_commit`.
-4. **Git Sync**: After committing verified `ChangeSet`s in SVCS, run `.\.svcs\bin\svcs.exe sync` (or project to Git) when ready to create clean Git commits.
+When the `svcs` MCP server tools are available in the session:
+1. **Context Retrieval (Avoid `grep` / full `read_file`)**: Use `graph_search(query)` instead of `grep`, and `graph_query(symbol, view="skeleton"|"hybrid", max_tokens=2000)` + `impact_analyze` + `history_why` BEFORE `read_file` on source files.
+2. **Programmatic Tool Calling (`svcs_exec`)**: Prefer `svcs_exec(code)` when chaining multiple `svcs.*` reads/patches/verifications to avoid multi-turn context bloat.
+3. **Isolated Parallel Edits**: Fork an ephemeral `Intent Namespace` via `namespace_fork(intent_id)` and apply syntax-checked symbol edits with `symbol_add` / `symbol_patch` / `symbol_delete` / `symbol_revert`.
+4. **Merge, Rebase & Verification**: Run `merge_simulate` / `merge_apply` for parallel namespaces, `namespace_rebase` if base drifted, and `namespace_verify(intent_id)` (compile-first + tests + `.svcs/invariants.json`) to obtain an `overlay_hash`-bound `VerificationProof` before `namespace_commit`.
+5. **Git Sync**: After committing verified `ChangeSet`s in SVCS, run `.\.svcs\bin\svcs.exe sync` (or project to Git) when ready to create clean Git commits.
 
 ### SVCS MCP Tool Signatures (Server: `svcs`)
 
@@ -107,16 +108,23 @@ Use `call_mcp_tool` with `ServerName: "svcs"` and the exact parameter schemas be
 
 | Tool | Required Arguments | Optional Arguments (Defaults) |
 | :--- | :--- | :--- |
-| `graph_query` | `symbol` (string: ID or name) | `depth` (integer, default `1`, `0..10`) |
+| `graph_search` | `query` (string) | `scope` (`"all"|"symbols"|"changesets"`), `limit` (`20`) |
+| `graph_query` | `symbol` (string: ID or name) | `depth` (`1`), `view` (`"full"|"skeleton"|"hybrid"`), `direction` (`"both"|"incoming"|"outgoing"`), `edge_kinds` (string[]), `max_tokens` (`0`) |
+| `impact_analyze` | `symbol` or `intent_id` (string) | `max_depth` (`5`) |
 | `history_why` | `target` (string: symbol ID/name or ChangeSet ID) | — |
+| `svcs_exec` | `code` (string: JS body with `svcs.*`) | `timeout_seconds` (`10`) |
 | `namespace_fork` | `intent_id` (string) | `base_changeset_id` (string) |
 | `namespace_list` | — (`{}`) | — |
 | `namespace_discard` | `intent_id` (string) | — |
-| `symbol_patch` | `intent_id` (string), `symbol_id` (string), `new_code` (string) | — |
-| `symbol_delete` | `intent_id` (string), `symbol_id` (string) | — |
-| `merge_simulate` | `ns_a` (string), `ns_b` (string) | — |
-| `namespace_verify` | `intent_id` (string) | `source_dir` (string), `timeout_seconds` (integer, default `30`) |
-| `namespace_commit` | `intent_id` (string), `intent` (string) | `parent_id` (string), `verification_proof` (string), `allow_unverified` (boolean, default `false`) |
-| `plugin_call` | `plugin` (string), `method` (string) | `params` (any), `timeout_seconds` (integer, default `10`) |
+| `namespace_rebase` | `intent_id` (string) | `base_changeset_id` (string) |
+| `symbol_add` | `intent_id`, `file_path`, `code` (string) | — |
+| `symbol_patch` | `intent_id`, `symbol_id`, `new_code` (string) | — |
+| `symbol_delete` | `intent_id`, `symbol_id` (string) | — |
+| `symbol_revert` | `intent_id`, `symbol_id` (string) | `changeset_id` (string) |
+| `merge_simulate` | `ns_a`, `ns_b` (string) | — |
+| `merge_apply` | `ns_a`, `ns_b` (string) | `target_ns` (string) |
+| `namespace_verify` | `intent_id` (string) | `source_dir` (string), `timeout_seconds` (`30`) |
+| `namespace_commit` | `intent_id`, `intent` (string) | `parent_id`, `verification_proof` (string), `allow_unverified` (`false`) |
+| `plugin_call` | `plugin`, `method` (string) | `params` (any), `timeout_seconds` (`10`) |
 
 <!-- OVERRIDE:END -->
