@@ -33,7 +33,7 @@ type ParseResult struct {
 	Edges    []RawEdge
 }
 
-// ParseFile parses a Go or Python source file into Symbols and RawEdges using go-tree-sitter.
+// ParseFile parses a supported source file into Symbols and RawEdges using go-tree-sitter.
 func ParseFile(ctx context.Context, filePath string, src []byte) (ParseResult, error) {
 	ext := strings.ToLower(filepath.Ext(filePath))
 	switch ext {
@@ -41,6 +41,20 @@ func ParseFile(ctx context.Context, filePath string, src []byte) (ParseResult, e
 		return parseGo(ctx, filePath, src)
 	case ".py":
 		return parsePython(ctx, filePath, src)
+	case ".c", ".h":
+		return parseC(ctx, filePath, src)
+	case ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx":
+		return parseCPP(ctx, filePath, src)
+	case ".rs":
+		return parseRust(ctx, filePath, src)
+	case ".js", ".mjs", ".cjs", ".jsx":
+		return parseJS(ctx, filePath, src)
+	case ".ts", ".mts", ".cts":
+		return parseTS(ctx, filePath, src, false)
+	case ".tsx":
+		return parseTS(ctx, filePath, src, true)
+	case ".lua":
+		return parseLua(ctx, filePath, src)
 	default:
 		return ParseResult{}, fmt.Errorf("%w: %s", ErrUnsupportedLanguage, ext)
 	}

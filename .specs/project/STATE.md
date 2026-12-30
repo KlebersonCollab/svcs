@@ -1,8 +1,8 @@
 # Project State & Context
 
 ## 🏁 Session Status
-- **Current Task**: Completed **`feat-11-svcs-init-default-hooks`** (`svcs init` installs embedded Antigravity lifecycle hooks by default, with `--no-hooks` opt-out) — `57/57` tasks complete across `feat-01`–`feat-11`.
-- **Progress**: 57/57 tasks complete (100%). All 13 Go packages, Python Plugin SDK tests, `svcs-hook.test.js` (6/6), `.svcs/bin/svcs.exe` build, and `verify-sdd-integrity.js` pass.
+- **Current Task**: Completed **`feat-12-multilang-ast-adapters`** (Tree-sitter AST adapters for C, C++, Rust, JavaScript, TypeScript/TSX, and Lua) — `64/64` tasks complete across `feat-01`–`feat-12`.
+- **Progress**: 64/64 tasks complete (100%). All 13 Go packages, Python Plugin SDK tests, `svcs-hook.test.js` (6/6), `.svcs/bin/svcs.exe` build, and `verify-sdd-integrity.js` pass.
 - **Next Steps**:
   1. Create initial Git commit (`git add` + `git commit`) when ready.
   2. Run `svcs init` and `svcs serve` to dogfood SVCS on its own repository.
