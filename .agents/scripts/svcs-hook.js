@@ -111,11 +111,23 @@ function handleSessionStart(payload = {}, options = {}) {
 
   const message = [
     '🧭 [SVCS SEMANTIC VCS GATE — MANDATORY WORKFLOW]:',
-    'This repository runs SVCS with active MCP tools. Follow this workflow:',
-    '1. Explore Go/Python symbols & dependencies with `graph_query(symbol, depth)` and `history_why(target)` BEFORE reading full source files.',
-    '2. Isolate parallel/risky symbol edits with `namespace_fork(intent_id)` + `symbol_patch(intent_id, symbol_id, new_code)` + `merge_simulate(ns_a, ns_b)`.',
-    '3. Verify and commit semantic changes with `namespace_verify(intent_id)` + `namespace_commit(intent_id, intent, verification_proof)` before `git commit`.',
+    'This repository runs SVCS with active MCP tools (`call_mcp_tool` with `ServerName: "svcs"`). Prioritize SVCS tools over raw file reads/grep:',
+    '1. Explore Go/Python symbols & dependencies with `graph_query` and `history_why` BEFORE reading full source files.',
+    '2. Isolate parallel/risky symbol edits with `namespace_fork` + `symbol_patch` / `symbol_delete` + `merge_simulate`.',
+    '3. Verify and commit semantic changes with `namespace_verify` + `namespace_commit` before `git commit`.',
     '4. After `git commit`, run `.\\.svcs\\bin\\svcs.exe sync` to keep the AST Graph & Cockpit UI aligned with HEAD.',
+    'MCP Tool Signatures (`ServerName: "svcs"`):',
+    '- graph_query: { symbol: string, depth?: int(1) }',
+    '- history_why: { target: string }',
+    '- namespace_fork: { intent_id: string, base_changeset_id?: string }',
+    '- namespace_list: {}',
+    '- namespace_discard: { intent_id: string }',
+    '- symbol_patch: { intent_id: string, symbol_id: string, new_code: string }',
+    '- symbol_delete: { intent_id: string, symbol_id: string }',
+    '- merge_simulate: { ns_a: string, ns_b: string }',
+    '- namespace_verify: { intent_id: string, source_dir?: string, timeout_seconds?: int(30) }',
+    '- namespace_commit: { intent_id: string, intent: string, parent_id?: string, verification_proof?: string, allow_unverified?: bool(false) }',
+    '- plugin_call: { plugin: string, method: string, params?: any, timeout_seconds?: int(10) }',
     syncLine,
     nsLine
   ].join('\n');

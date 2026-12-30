@@ -54,12 +54,13 @@ func (m *Matcher) AddPatterns(content string) {
 			r.dirOnly = true
 			trimmed = strings.TrimSuffix(trimmed, "/")
 		}
+		anchored := strings.HasPrefix(trimmed, "/")
 		trimmed = strings.TrimPrefix(trimmed, "/")
 		if trimmed == "" {
 			continue
 		}
 		r.pattern = filepath.ToSlash(trimmed)
-		r.hasSlash = strings.Contains(r.pattern, "/")
+		r.hasSlash = anchored || strings.Contains(r.pattern, "/")
 		m.rules = append(m.rules, r)
 	}
 }

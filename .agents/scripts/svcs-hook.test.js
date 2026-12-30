@@ -61,10 +61,14 @@ describe('svcs-hook', () => {
       assert.match(msg, /graph_query/);
       assert.match(msg, /namespace_fork/);
       assert.match(msg, /symbol_patch/);
+      assert.match(msg, /symbol_delete/);
       assert.match(msg, /merge_simulate/);
       assert.match(msg, /namespace_verify/);
+      assert.match(msg, /namespace_list/);
+      assert.match(msg, /namespace_discard/);
       assert.match(msg, /namespace_commit/);
       assert.match(msg, /history_why/);
+      assert.match(msg, /plugin_call/);
       assert.match(msg, /svcs\.exe sync/);
     } finally {
       fs.rmSync(repoDir, { recursive: true, force: true });

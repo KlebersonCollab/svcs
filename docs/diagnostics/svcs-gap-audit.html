@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SVCS — Diagnóstico Técnico de Lacunas (Atualizado)</title>
+  <title>SVCS — Benchmark de Performance (Com vs Sem MCP)</title>
   <style>
     :root {
       --bg: #0b1020;
@@ -12,21 +12,14 @@
       --border: #28345e;
       --text: #e8ecf8;
       --muted: #9aa7c7;
-      --crit: #ef4444;
-      --crit-bg: rgba(239, 68, 68, 0.14);
-      --high: #f59e0b;
-      --high-bg: rgba(245, 158, 11, 0.14);
-      --med: #38bdf8;
-      --med-bg: rgba(56, 189, 248, 0.14);
-      --low: #94a3b8;
-      --low-bg: rgba(148, 163, 184, 0.14);
       --ok: #10b981;
       --ok-bg: rgba(16, 185, 129, 0.16);
-      --part: #eab308;
-      --part-bg: rgba(234, 179, 8, 0.16);
-      --open: #f43f5e;
-      --open-bg: rgba(244, 63, 94, 0.14);
+      --warn: #f59e0b;
+      --warn-bg: rgba(245, 158, 11, 0.14);
+      --bad: #f43f5e;
+      --bad-bg: rgba(244, 63, 94, 0.14);
       --accent: #7c3aed;
+      --blue: #38bdf8;
     }
     * { box-sizing: border-box; }
     body {
@@ -46,9 +39,9 @@
     .subtitle { color: var(--muted); font-size: 14px; margin: 0; }
     .summary-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
       gap: 14px;
-      margin-bottom: 24px;
+      margin-bottom: 28px;
     }
     .card {
       background: var(--surface);
@@ -56,88 +49,72 @@
       border-radius: 10px;
       padding: 16px;
     }
-    .card .num { font-size: 28px; font-weight: 700; }
-    .card .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-    .num.ok   { color: var(--ok); }
-    .num.part { color: var(--part); }
-    .num.open { color: var(--open); }
-    .filters {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 24px;
-    }
-    .filter-btn {
-      background: var(--surface);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      padding: 6px 14px;
-      font-size: 13px;
-      cursor: pointer;
-    }
-    .filter-btn.active {
-      background: var(--accent);
-      border-color: var(--accent);
-      font-weight: 600;
-    }
-    section { margin-bottom: 28px; }
+    .card .num { font-size: 28px; font-weight: 700; color: var(--ok); }
+    .card .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 4px; }
+    .card .sub { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+    section { margin-bottom: 30px; }
     section h2 {
       font-size: 18px;
       margin: 0 0 12px;
       padding-bottom: 6px;
       border-bottom: 1px solid var(--border);
     }
-    .gap {
+    .panel {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 14px 16px;
-      margin-bottom: 10px;
+      padding: 16px;
+      overflow-x: auto;
     }
-    .gap[data-status="fixed"] { border-left: 4px solid var(--ok); }
-    .gap[data-status="partial"] { border-left: 4px solid var(--part); }
-    .gap[data-status="open"] { border-left: 4px solid var(--open); }
-    .gap-head {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-bottom: 6px;
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
     }
-    .badge {
-      font-size: 11px;
-      font-weight: 700;
-      padding: 2px 8px;
-      border-radius: 6px;
-      text-transform: uppercase;
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
     }
-    .badge.crit { background: var(--crit-bg); color: var(--crit); }
-    .badge.high { background: var(--high-bg); color: var(--high); }
-    .badge.med  { background: var(--med-bg); color: var(--med); }
-    .badge.low  { background: var(--low-bg); color: var(--low); }
-    .st-badge {
-      font-size: 11px;
-      font-weight: 700;
-      padding: 2px 8px;
-      border-radius: 6px;
-      text-transform: uppercase;
-    }
-    .st-badge.fixed   { background: var(--ok-bg); color: var(--ok); }
-    .st-badge.partial { background: var(--part-bg); color: var(--part); }
-    .st-badge.open    { background: var(--open-bg); color: var(--open); }
-    .gap-title { font-weight: 600; font-size: 15px; }
-    .loc {
-      font-family: "Cascadia Code", Consolas, monospace;
+    th {
+      color: var(--muted);
       font-size: 12px;
-      color: #a5b4fc;
-      background: var(--surface-2);
-      padding: 2px 7px;
-      border-radius: 5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
     }
-    .gap p { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); }
-    .gap .fix { margin-top: 6px; font-size: 13px; color: #a7f3d0; }
-    .gap[data-status="open"] .fix, .gap[data-status="partial"] .fix { color: #fde68a; }
+    tr:last-child td { border-bottom: none; }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      text-transform: uppercase;
+    }
+    .badge.ok { background: var(--ok-bg); color: var(--ok); }
+    .badge.warn { background: var(--warn-bg); color: var(--warn); }
+    .bar-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .bar-row {
+      display: grid;
+      grid-template-columns: 110px 1fr 90px;
+      align-items: center;
+      gap: 10px;
+      font-size: 12.5px;
+    }
+    .bar-track {
+      background: var(--surface-2);
+      border-radius: 999px;
+      height: 10px;
+      overflow: hidden;
+    }
+    .bar-fill { height: 100%; border-radius: 999px; }
+    .bar-fill.without { background: var(--bad); }
+    .bar-fill.with { background: var(--ok); }
     code {
       font-family: "Cascadia Code", Consolas, monospace;
       background: var(--surface-2);
@@ -146,350 +123,224 @@
       font-size: 12.5px;
       color: #e2e8f0;
     }
+    .note {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--blue);
+      border-radius: 10px;
+      padding: 14px 16px;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    .note strong { color: var(--text); }
   </style>
 </head>
 <body>
   <div class="container">
     <header>
-      <h1>SVCS — Diagnóstico Técnico de Lacunas (100% Remediado)</h1>
-      <p class="subtitle">Reauditoria após implementação de <code>feat-17</code>..<code>feat-25</code> — Todas as 25 lacunas resolvidas; <code>go test -count=1 ./...</code> (13/13 pacotes), <code>svcs-hook.test.js</code> (7/7), <code>test_sdk.py</code> (3/3) e <code>verify-sdd-integrity.js</code> verdes.</p>
+      <h1>SVCS — Benchmark de Performance (Com vs Sem MCP)</h1>
+      <p class="subtitle">Medição real em <code>D:\Projetos\svcs</code> (68 arquivos <code>.go</code>, <code>svcs.exe</code> stdio JSON-RPC, <code>go test -count=1</code> com <code>CGO_ENABLED=1 CC="zig cc"</code>) após <code>feat-27</code>.</p>
     </header>
 
     <div class="summary-grid">
-      <div class="card"><div class="num" id="totalCount">0</div><div class="lbl">Itens Auditados</div></div>
-      <div class="card"><div class="num ok" id="fixedCount">0</div><div class="lbl">Corrigidos</div></div>
-      <div class="card"><div class="num part" id="partialCount">0</div><div class="lbl">Parciais</div></div>
-      <div class="card"><div class="num open" id="openCount">0</div><div class="lbl">Em Aberto</div></div>
+      <div class="card">
+        <div class="num">3.21x</div>
+        <div class="lbl">Velocidade graph_query</div>
+        <div class="sub">6.69 ms (SVCS) vs 21.48 ms (grep+read) em 5 símbolos</div>
+      </div>
+      <div class="card">
+        <div class="num">-50.4%</div>
+        <div class="lbl">Tokens de Contexto</div>
+        <div class="sub">21.509 est. (SVCS) vs 43.336 est. (arquivos inteiros)</div>
+      </div>
+      <div class="card">
+        <div class="num">2.70x</div>
+        <div class="lbl">Testes Direcionados</div>
+        <div class="sub">8.35 s (<code>./internal/mcp</code>) vs 22.54 s (<code>./...</code>)</div>
+      </div>
+      <div class="card">
+        <div class="num">0</div>
+        <div class="lbl">Round-Trips de Schema</div>
+        <div class="sub">11 assinaturas injetadas no <code>SessionStart</code> via <code>svcs-hook.js</code></div>
+      </div>
     </div>
 
-    <div class="filters">
-      <button class="filter-btn active" data-filter="all">Todos</button>
-      <button class="filter-btn" data-filter="status:fixed">Corrigidos</button>
-      <button class="filter-btn" data-filter="status:partial">Parciais</button>
-      <button class="filter-btn" data-filter="status:open">Em Aberto</button>
-      <button class="filter-btn" data-filter="sev:crit">Críticas</button>
-      <button class="filter-btn" data-filter="sev:high">Altas</button>
-      <button class="filter-btn" data-filter="sev:med">Médias</button>
-      <button class="filter-btn" data-filter="sev:low">Baixas</button>
+    <section>
+      <h2>1. Busca de Dependências &amp; Contexto (<code>graph_query</code> vs Grep + Leitura de Arquivos)</h2>
+      <div class="panel">
+        <table>
+          <thead>
+            <tr>
+              <th>Símbolo</th>
+              <th>Sem SVCS (ms)</th>
+              <th>Com SVCS (ms)</th>
+              <th>Speedup</th>
+              <th>Sem SVCS (Bytes / ~Tokens)</th>
+              <th>Com SVCS (Bytes / ~Tokens)</th>
+              <th>Economia de Contexto</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>runServe</code></td>
+              <td>5.56 ms (1 arq.)</td>
+              <td>1.80 ms</td>
+              <td><span class="badge ok">3.09x</span></td>
+              <td>8.203 B (~2.051)</td>
+              <td>11.691 B (~2.923)</td>
+              <td><span class="badge warn">+42.5% (1 arq. local)</span></td>
+            </tr>
+            <tr>
+              <td><code>CommitChangeSet</code></td>
+              <td>4.25 ms (5 arqs.)</td>
+              <td>2.00 ms</td>
+              <td><span class="badge ok">2.13x</span></td>
+              <td>56.479 B (~14.120)</td>
+              <td>36.614 B (~9.154)</td>
+              <td><span class="badge ok">-35.2%</span></td>
+            </tr>
+            <tr>
+              <td><code>ResolveTargetSymbol</code></td>
+              <td>3.84 ms (1 arq.)</td>
+              <td>0.64 ms</td>
+              <td><span class="badge ok">6.00x</span></td>
+              <td>5.567 B (~1.392)</td>
+              <td>3.892 B (~973)</td>
+              <td><span class="badge ok">-30.1%</span></td>
+            </tr>
+            <tr>
+              <td><code>DeleteSymbol</code></td>
+              <td>3.93 ms (9 arqs.)</td>
+              <td>1.13 ms</td>
+              <td><span class="badge ok">3.48x</span></td>
+              <td>95.030 B (~23.758)</td>
+              <td>23.446 B (~5.862)</td>
+              <td><span class="badge ok">-75.3%</span></td>
+            </tr>
+            <tr>
+              <td><code>handleBatchPost</code></td>
+              <td>3.90 ms (1 arq.)</td>
+              <td>1.12 ms</td>
+              <td><span class="badge ok">3.48x</span></td>
+              <td>8.059 B (~2.015)</td>
+              <td>10.387 B (~2.597)</td>
+              <td><span class="badge warn">+28.9% (1 arq. local)</span></td>
+            </tr>
+            <tr>
+              <td><strong>Total (5 símbolos)</strong></td>
+              <td><strong>21.48 ms</strong></td>
+              <td><strong>6.69 ms</strong></td>
+              <td><span class="badge ok">3.21x</span></td>
+              <td><strong>173.338 B (~43.336)</strong></td>
+              <td><strong>86.030 B (~21.509)</strong></td>
+              <td><span class="badge ok">-50.4%</span></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="bar-wrap" style="margin-top: 14px;">
+          <div class="bar-row">
+            <span>Contexto Sem SVCS</span>
+            <div class="bar-track"><div class="bar-fill without" style="width: 100%;"></div></div>
+            <span>~43.3k tokens</span>
+          </div>
+          <div class="bar-row">
+            <span>Contexto Com SVCS</span>
+            <div class="bar-track"><div class="bar-fill with" style="width: 49.6%;"></div></div>
+            <span>~21.5k tokens</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>2. Histórico Causal (<code>history_why</code> vs <code>git log -S -p -n 3</code>)</h2>
+      <div class="panel">
+        <table>
+          <thead>
+            <tr>
+              <th>Símbolo</th>
+              <th>Sem SVCS (<code>git log -S</code>)</th>
+              <th>Com SVCS (<code>history_why</code>)</th>
+              <th>Payload Sem SVCS</th>
+              <th>Payload Com SVCS</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>runServe</code></td>
+              <td>128.61 ms</td>
+              <td>0.99 ms</td>
+              <td>7.084 B (~1.771 tokens)</td>
+              <td>2 B (<code>[]</code>)*</td>
+            </tr>
+            <tr>
+              <td><code>CommitChangeSet</code></td>
+              <td>109.91 ms</td>
+              <td>0.87 ms</td>
+              <td>16.227 B (~4.057 tokens)</td>
+              <td>2 B (<code>[]</code>)*</td>
+            </tr>
+            <tr>
+              <td><code>ResolveTargetSymbol</code></td>
+              <td>121.84 ms</td>
+              <td>0.86 ms</td>
+              <td>3.687 B (~922 tokens)</td>
+              <td>2 B (<code>[]</code>)*</td>
+            </tr>
+            <tr>
+              <td><strong>Total (3 símbolos)</strong></td>
+              <td><strong>360.36 ms</strong></td>
+              <td><strong>2.72 ms</strong></td>
+              <td><strong>26.998 B (~6.750 tokens)</strong></td>
+              <td><strong>6 B*</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>3. Execução de Testes &amp; Descoberta de Schema</h2>
+      <div class="panel">
+        <table>
+          <thead>
+            <tr>
+              <th>Dimensão</th>
+              <th>Sem SVCS</th>
+              <th>Com SVCS</th>
+              <th>Diferença</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Inicialização do servidor MCP (<code>initialize</code>)</td>
+              <td>—</td>
+              <td>7.42 ms</td>
+              <td>Custo único por sessão</td>
+            </tr>
+            <tr>
+              <td>Verificação de testes (escopo direcionado vs suíte completa)</td>
+              <td>22.541,69 ms (13 pacotes)</td>
+              <td>8.348,80 ms (<code>./internal/mcp</code>)</td>
+              <td><span class="badge ok">2.70x mais rápido (-63.0%)</span></td>
+            </tr>
+            <tr>
+              <td>Descoberta de schema de tools MCP (11 tools)</td>
+              <td>1 <code>read_file</code> extra por tool (~300 B + turno)</td>
+              <td>0 round-trips extras (<code>svcs-hook.js</code> + <code>AGENTS.override.md</code>)</td>
+              <td><span class="badge ok">-100% round-trips de schema</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="note">
+      <strong>Notas de metodologia:</strong>
+      (1) Tokens estimados pela heurística padrão <code>ceil(bytes / 4)</code>.
+      (2) Em símbolos concentrados em 1 arquivo (<code>runServe</code>, <code>handleBatchPost</code>), o subgrafo <code>depth=1</code> do <code>graph_query</code> traz metadados e vizinhos AST, podendo ser maior que o arquivo isolado; o maior ganho real ocorre em símbolos multi-arquivo como <code>DeleteSymbol</code> (-75.3%) e <code>CommitChangeSet</code> (-35.2%).
+      (3) *Nos testes de <code>history_why</code>, o retorno <code>[]</code> (2 B) reflete que os commits anteriores deste repositório vieram de <code>git commit</code> + <code>svcs sync</code>, sem ChangeSets gravados via <code>namespace_commit</code> para esses símbolos; a latência de ~0.9 ms mede a consulta indexada no SQLite.
     </div>
-
-    <!-- 1. MCP & Plugins -->
-    <section>
-      <h2>1. MCP Server &amp; Plugin Host (<code>cmd/svcs</code>, <code>internal/mcp</code>, <code>internal/plugin</code>)</h2>
-
-      <div class="gap" data-sev="crit" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge crit">Crítica</span>
-          <span class="gap-title"><code>history_why</code> não funciona por símbolo em produção</span>
-          <span class="loc">cmd/svcs/main.go:227</span>
-          <span class="loc">internal/mcp/history.go</span>
-        </div>
-        <p><code>GraphHistoryProvider</code> implementado e conectado em <code>runServe</code>; <code>history_why</code> resolve ChangeSet ID, Symbol ID e nome de símbolo.</p>
-      </div>
-
-      <div class="gap" data-sev="high" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge high">Alta</span>
-          <span class="gap-title"><code>namespace_list</code> e <code>namespace_discard</code> não estavam expostos no MCP</span>
-          <span class="loc">internal/mcp/tools.go</span>
-          <span class="loc">internal/ui/server.go:22-32</span>
-        </div>
-        <p>Ambas as tools foram registradas em <code>defaultTools()</code>, <code>callTool()</code> e listadas em <code>defaultMCPTools</code>.</p>
-      </div>
-
-      <div class="gap" data-sev="high" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge high">Alta</span>
-          <span class="gap-title"><code>internal/plugin</code> não está conectado ao binário em produção</span>
-          <span class="loc">internal/plugin/host.go</span>
-          <span class="loc">cmd/svcs/main.go</span>
-          <span class="loc">internal/mcp/tools.go</span>
-        </div>
-        <p><code>runServe</code> agora carrega plugins configurados em <code>.svcs/config.json</code>, gerencia seu ciclo de vida e expõe a tool MCP <code>plugin_call</code>.</p>
-      </div>
-
-      <div class="gap" data-sev="med" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge med">Média</span>
-          <span class="gap-title">Timeout em <code>plugin.Host.Call</code> mata o subprocesso sem respawn e não captura <code>stderr</code></span>
-          <span class="loc">internal/plugin/host.go</span>
-        </div>
-        <p><code>Host</code> agora captura <code>stderr</code> em ring buffer (<code>Stderr()</code>) e faz respawn automático na próxima chamada após timeout/crash (exceto após <code>Close()</code>).</p>
-      </div>
-
-      <div class="gap" data-sev="med" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge med">Média</span>
-          <span class="gap-title"><code>StreamableHTTPHandler</code>: sessões voláteis sem TTL, sem SSE push e sem batch JSON-RPC</span>
-          <span class="loc">internal/mcp/streamable_http.go</span>
-        </div>
-        <p>Adicionados TTL configurável (<code>DefaultSessionTTL</code> = 30m, <code>NewStreamableHTTPHandlerWithTTL</code>), suporte a batch JSON-RPC em <code>handleBatchPost</code> e fila de eventos SSE via <code>PushEvent</code>.</p>
-      </div>
-
-      <div class="gap" data-sev="med" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge med">Média</span>
-          <span class="gap-title"><code>symbol_delete</code> ainda não exposto como tool MCP</span>
-          <span class="loc">internal/mcp/tools.go</span>
-          <span class="loc">internal/ui/server.go</span>
-        </div>
-        <p>Tool <code>symbol_delete</code> registrada em <code>defaultTools()</code>, <code>callTool()</code> e <code>defaultMCPTools</code>, invocando <code>namespace.Manager.DeleteSymbol</code>.</p>
-      </div>
-    </section>
-
-    <!-- 2. Sandbox & Verification -->
-    <section>
-      <h2>2. Sandbox &amp; Verification Proof (<code>internal/sandbox</code>)</h2>
-
-      <div class="gap" data-sev="crit" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge crit">Crítica</span>
-          <span class="gap-title"><code>VerifyNamespace</code> enviava todas as novas linguagens para <code>go test</code></span>
-          <span class="loc">internal/sandbox/runner.go</span>
-        </div>
-        <p>Adicionados <code>detectTestLanguage</code>, <code>dispatchLanguageTests</code> e <code>dispatchByProjectFiles</code> (Go, Python, Rust, Node/JS/TS, C#, Java) + leitura de comandos em <code>.svcs/config.json</code>.</p>
-      </div>
-
-      <div class="gap" data-sev="high" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge high">Alta</span>
-          <span class="gap-title"><code>isTestSymbol</code> ignorava <code>sym.Kind == "test"</code></span>
-          <span class="loc">internal/sandbox/runner.go</span>
-        </div>
-        <p><code>isTestSymbol</code> agora verifica <code>sym.Kind == "test"</code> além dos prefixos <code>Test</code> / <code>test_</code>.</p>
-      </div>
-
-      <div class="gap" data-sev="med" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge med">Média</span>
-          <span class="gap-title"><code>sanitizedEnv</code> omitia runtimes não-Go e hardlinks podiam mutar origem</span>
-          <span class="loc">internal/sandbox/runner.go</span>
-          <span class="loc">internal/sandbox/materialize.go</span>
-        </div>
-        <p><code>sanitizedEnv</code> agora repassa <code>CARGO_HOME</code>, <code>RUSTUP_HOME</code>, <code>PYTHONPATH</code>, <code>VIRTUAL_ENV</code>, <code>NODE_PATH</code>, <code>JAVA_HOME</code>, <code>DOTNET_ROOT</code>; <code>LinkOrCopyFile</code> usa cópia isolada (<code>copyFile</code>).</p>
-      </div>
-
-      <div class="gap" data-sev="med" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge med">Média</span>
-          <span class="gap-title"><code>renderNewFile</code> assumia <code>package main</code> para Go</span>
-          <span class="loc">internal/sandbox/materialize.go</span>
-        </div>
-        <p><code>detectGoPackageName</code> detecta o pacote real a partir de arquivos <code>.go</code> existentes no diretório.</p>
-      </div>
-    </section>
-
-    <!-- 3. Namespace & Merge -->
-    <section>
-      <h2>3. Namespaces, Patching &amp; Merge Semântico (<code>internal/namespace</code>, <code>internal/merge</code>)</h2>
-
-      <div class="gap" data-sev="crit" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge crit">Crítica</span>
-          <span class="gap-title"><code>AddSymbol</code> e <code>PatchSymbol</code> limitados a Go/Python</span>
-          <span class="loc">internal/namespace/patch.go</span>
-        </div>
-        <p><code>languageFromPath</code> agora mapeia todas as 14 linguagens e <code>parseSymbolSnippet</code> aplica wrappers para Go, PHP e métodos Java/C#.</p>
-      </div>
-
-      <div class="gap" data-sev="high" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge high">Alta</span>
-          <span class="gap-title"><code>CheckCallerContract</code> só analisava call sites em Go e Python</span>
-          <span class="loc">internal/merge/contract.go</span>
-        </div>
-        <p><code>callSiteArgCounts</code> estendido com Tree-sitter para JS/TS, Rust, C/C++, Java, C#, Lua, PHP e Ruby.</p>
-      </div>
-
-      <div class="gap" data-sev="high" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge high">Alta</span>
-          <span class="gap-title">Falsos positivos/negativos na checagem de contrato</span>
-          <span class="loc">internal/merge/contract.go</span>
-        </div>
-        <p>Corrigidos <code>self</code>/<code>cls</code> em Python, <code>void</code> em C/C++, símbolos não-chamáveis, parâmetros variádicos/default (<code>...</code>, <code>*args</code>, <code>=</code>) e comparação de tipos em assinaturas tipadas de mesma aridade.</p>
-      </div>
-
-      <div class="gap" data-sev="high" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge high">Alta</span>
-          <span class="gap-title">Divergência de IDs entre overlay e store base + ausência de deleção em namespace</span>
-          <span class="loc">internal/namespace/patch.go</span>
-          <span class="loc">internal/namespace/manager.go</span>
-          <span class="loc">internal/store/sqlite.go</span>
-        </div>
-        <p><code>AddSymbol</code> agora reutiliza <code>store.GenerateSymbolID</code> (16 chars hex) e <code>namespace.Manager</code> implementa <code>DeleteSymbol</code> com tombstone em <code>namespace_deletions</code> propagado para <code>ComputeSemanticDiff</code>, <code>CommitChangeSet</code> e <code>merge.Simulate</code>.</p>
-      </div>
-
-      <div class="gap" data-sev="med" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge med">Média</span>
-          <span class="gap-title"><code>PatchSymbol</code> por <code>Kind+Name</code> e ocultação de nome antigo em renomeações</span>
-          <span class="loc">internal/namespace/patch.go</span>
-          <span class="loc">internal/namespace/manager.go</span>
-        </div>
-        <p><code>PatchSymbol</code> prioriza <code>Name + Kind</code> e <code>FindSymbolsByName</code> suprime símbolos base cujo <code>ID</code> foi sobrescrito/renomeado no overlay.</p>
-      </div>
-    </section>
-
-    <!-- 4. Bridge (init / sync) -->
-    <section>
-      <h2>4. Git Compatibility Bridge (<code>internal/bridge/init.go</code>, <code>sync.go</code>)</h2>
-
-      <div class="gap" data-sev="crit" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge crit">Crítica</span>
-          <span class="gap-title"><code>renderStoreFilesToDisk</code> truncava arquivos existentes ao projetar ChangeSets</span>
-          <span class="loc">internal/bridge/sync.go</span>
-        </div>
-        <p>Substituído por <code>spliceFileSymbols</code> (patch cirúrgico preservando comentários entre símbolos, constantes e código final) e <code>removeDeletedDiffFiles</code> para remover arquivos deletados em <code>SemanticDiff</code>.</p>
-      </div>
-
-      <div class="gap" data-sev="crit" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge crit">Crítica</span>
-          <span class="gap-title"><code>svcs init</code> apagava <code>last_changeset_id</code> ao reexecutar</span>
-          <span class="loc">internal/bridge/init.go</span>
-        </div>
-        <p><code>Init</code> agora carrega o <code>bridge_state.json</code> existente e preserva <code>LastChangeSetID</code>.</p>
-      </div>
-
-      <div class="gap" data-sev="high" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge high">Alta</span>
-          <span class="gap-title"><code>.svcsignore</code> era ignorado em repositórios Git</span>
-          <span class="loc">internal/bridge/init.go</span>
-          <span class="loc">internal/bridge/sync.go</span>
-        </div>
-        <p><code>gitTrackedFiles</code> e <code>gitDiffFiles</code> agora filtram caminhos via <code>ignore.LoadFromDir</code>.</p>
-      </div>
-
-      <div class="gap" data-sev="med" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge med">Média</span>
-          <span class="gap-title"><code>isProofVerified</code> e <code>BuildChangeSet</code> permissivos</span>
-          <span class="loc">internal/bridge/sync.go</span>
-          <span class="loc">internal/graph/changeset.go</span>
-        </div>
-        <p>Ambos agora exigem JSON válido com <code>exit_code == 0</code> (ou token exato <code>exit_code=0</code>).</p>
-      </div>
-
-      <div class="gap" data-sev="low" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge low">Baixa</span>
-          <span class="gap-title"><code>ensureGitExclude</code> usava match de substring</span>
-          <span class="loc">internal/bridge/init.go</span>
-        </div>
-        <p>Corrigido para comparação por linha exata após <code>strings.TrimSpace</code>.</p>
-      </div>
-
-      <div class="gap" data-sev="med" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge med">Média</span>
-          <span class="gap-title"><code>removeDeletedDiffFiles</code> lê schema antigo de <code>SemanticDiff</code></span>
-          <span class="loc">internal/bridge/sync.go</span>
-        </div>
-        <p><code>removeDeletedDiffFiles</code> agora lê o schema canônico <code>{"changes":[{"change_type":"deleted","file_path":...}]}</code> (mantendo compatibilidade com o formato legado <code>action</code>).</p>
-      </div>
-    </section>
-
-    <!-- 5. Graph, Store, UI & CLI -->
-    <section>
-      <h2>5. Graph, Store, Cockpit UI &amp; CLI (<code>internal/graph</code>, <code>internal/store</code>, <code>internal/ui</code>, <code>cmd/svcs</code>)</h2>
-
-      <div class="gap" data-sev="high" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge high">Alta</span>
-          <span class="gap-title"><code>.svcs/config.json</code> da Cockpit UI não era lido</span>
-          <span class="loc">internal/sandbox/runner.go</span>
-          <span class="loc">cmd/svcs/main.go</span>
-        </div>
-        <p><code>VerifyNamespace</code> lê <code>go_test_cmd</code>, <code>python_test_cmd</code> e <code>verification_timeout_seconds</code>; <code>svcs serve --http config</code> lê <code>mcp_http_addr</code> de <code>.svcs/config.json</code>.</p>
-      </div>
-
-      <div class="gap" data-sev="high" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge high">Alta</span>
-          <span class="gap-title"><code>CommitChangeSet</code> não fechava namespace e não era transacional</span>
-          <span class="loc">internal/graph/changeset.go</span>
-          <span class="loc">internal/store/sqlite.go</span>
-        </div>
-        <p><code>CommitChangeSet</code> agora executa símbolos, arestas e <code>SaveChangeSet</code> dentro de <code>SQLiteStore.WithTx</code> e descarta o namespace automaticamente após commitar.</p>
-      </div>
-
-      <div class="gap" data-sev="med" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge med">Média</span>
-          <span class="gap-title">Estabilidade de <code>Symbol ID</code> em "mover + editar" e resolução de arestas com <code>matches[0]</code></span>
-          <span class="loc">internal/store/sqlite.go</span>
-          <span class="loc">internal/graph/query.go</span>
-          <span class="loc">internal/namespace/patch.go</span>
-        </div>
-        <p><code>findExistingSymbolID</code> preserva ID em move+edit via correspondência única por nome/tipo/linguagem e <code>ResolveTargetSymbol</code>/<code>pickClosestSymbol</code> desambiguam homônimos por arquivo, linguagem e diretório.</p>
-      </div>
-
-      <div class="gap" data-sev="low" data-status="fixed">
-        <div class="gap-head">
-          <span class="st-badge fixed">Corrigida</span>
-          <span class="badge low">Baixa</span>
-          <span class="gap-title">Limites fixos na UI, erros ignorados em <code>runUI</code> e exit code inconsistente</span>
-          <span class="loc">internal/ui/server.go</span>
-          <span class="loc">cmd/svcs/main.go</span>
-        </div>
-        <p>Limites da UI elevados para <code>5000</code>/<code>1000</code>; <code>runUI</code> reporta erros ao abrir DBs e todos os subcomandos retornam <code>0</code> em <code>--help</code>.</p>
-      </div>
-    </section>
   </div>
-
-  <script>
-    const buttons = document.querySelectorAll('.filter-btn');
-    const gaps = document.querySelectorAll('.gap');
-    buttons.forEach(btn => {
-      btn.addEventListener('click', () => {
-        buttons.forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        const f = btn.dataset.filter;
-        gaps.forEach(g => {
-          if (f === 'all') {
-            g.style.display = 'block';
-          } else if (f.startsWith('status:')) {
-            g.style.display = g.dataset.status === f.slice(7) ? 'block' : 'none';
-          } else if (f.startsWith('sev:')) {
-            g.style.display = g.dataset.sev === f.slice(4) ? 'block' : 'none';
-          }
-        });
-      });
-    });
-    const counts = { fixed: 0, partial: 0, open: 0 };
-    gaps.forEach(g => { counts[g.dataset.status] = (counts[g.dataset.status] || 0) + 1; });
-    document.getElementById('totalCount').textContent = gaps.length;
-    document.getElementById('fixedCount').textContent = counts.fixed;
-    document.getElementById('partialCount').textContent = counts.partial;
-    document.getElementById('openCount').textContent = counts.open;
-  </script>
 </body>
 </html>

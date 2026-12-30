@@ -362,6 +362,9 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			if errors.Is(err, sandbox.ErrInvalidTimeout) {
 				return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
 			}
+			if proof.Command != "" || proof.Output != "" {
+				return toolErrorResult(fmt.Errorf("%w\ncommand: %s\noutput:\n%s", err, proof.Command, proof.Output)), nil
+			}
 			return toolErrorResult(err), nil
 		}
 		return toolJSONResult(proof)

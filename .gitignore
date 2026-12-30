@@ -43,8 +43,8 @@ CLAUDE.local.md
 .agents/memory/activity_log.jsonl
 
 # Go build & test artifacts
-svcs
-svcs.exe
+/svcs
+/svcs.exe
 *.exe
 *.test
 *.out
