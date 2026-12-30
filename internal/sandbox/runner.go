@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kleber/svcs/internal/graph"
+	"github.com/kleber/svcs/internal/invariants"
 	"github.com/kleber/svcs/internal/namespace"
 	"github.com/kleber/svcs/internal/store"
 )
@@ -29,6 +30,7 @@ var (
 // VerificationProof records the deterministic result of a scoped sandbox test run.
 type VerificationProof struct {
 	IntentID     string   `json:"intent_id"`
+	OverlayHash  string   `json:"overlay_hash,omitempty"`
 	TestsRun     []string `json:"tests_run"`
 	Command      string   `json:"command"`
 	ExitCode     int      `json:"exit_code"`
@@ -135,6 +137,8 @@ type repoConfig struct {
 	GoTestCmd                  string `json:"go_test_cmd"`
 	PythonTestCmd              string `json:"python_test_cmd"`
 	VerificationTimeoutSeconds int    `json:"verification_timeout_seconds"`
+	Sandbox                    string `json:"sandbox"`
+	SandboxImage               string `json:"sandbox_image"`
 }
 
 func loadRepoConfig(sourceDir string) repoConfig {
@@ -167,6 +171,33 @@ func VerifyNamespace(ctx context.Context, mgr *namespace.Manager, intentID strin
 		}
 	}
 
+	overlayHash, err := mgr.ComputeOverlayHash(ctx, intentID)
+	if err != nil {
+		return VerificationProof{}, err
+	}
+
+	if sb := strings.ToLower(strings.TrimSpace(cfg.Sandbox)); sb != "" && sb != "host" && sb != "docker" && sb != "podman" {
+		return VerificationProof{}, fmt.Errorf("%w: %q", ErrInvalidSandboxRuntime, cfg.Sandbox)
+	}
+
+	if violations, err := invariants.CheckNamespace(ctx, mgr, intentID, opts.SourceDir); err != nil {
+		return VerificationProof{}, err
+	} else if len(violations) > 0 {
+		var msgs []string
+		for _, v := range violations {
+			msgs = append(msgs, fmt.Sprintf("[%s] %s: %s", v.Rule, v.Symbol, v.Message))
+		}
+		outStr := strings.Join(msgs, "\n")
+		return VerificationProof{
+			IntentID:     intentID,
+			OverlayHash:  overlayHash,
+			Command:      "invariants.check",
+			ExitCode:     1,
+			OutputSHA256: hashOutput(1, outStr),
+			Output:       outStr,
+		}, fmt.Errorf("%w: %s", invariants.ErrInvariantViolation, outStr)
+	}
+
 	affectedTests, err := FindAffectedTests(ctx, mgr, intentID)
 	if err != nil {
 		return VerificationProof{}, err
@@ -182,12 +213,30 @@ func VerifyNamespace(ctx context.Context, mgr *namespace.Manager, intentID strin
 	}
 	defer func() { _ = ws.Cleanup() }()
 
+	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
+	defer cancel()
+
+	env := opts.Env
+	if len(env) == 0 {
+		env = sanitizedEnv()
+	}
+
 	if len(affectedTests) == 0 {
-		return VerificationProof{
+		start := time.Now()
+		exitCode, cmdStr, outputStr := runCompileFallback(runCtx, ws.RootDir, env, ws.RenderedFiles)
+		proof := VerificationProof{
 			IntentID:     intentID,
-			ExitCode:     0,
-			OutputSHA256: hashOutput(0, ""),
-		}, nil
+			OverlayHash:  overlayHash,
+			Command:      cmdStr,
+			ExitCode:     exitCode,
+			OutputSHA256: hashOutput(exitCode, outputStr),
+			Output:       outputStr,
+			DurationMs:   time.Since(start).Milliseconds(),
+		}
+		if exitCode != 0 {
+			return proof, fmt.Errorf("%w: exit code %d", ErrVerificationFailed, exitCode)
+		}
+		return proof, nil
 	}
 
 	testsByLang := make(map[string][]store.Symbol)
@@ -203,14 +252,6 @@ func VerifyNamespace(ctx context.Context, mgr *namespace.Manager, intentID strin
 		langs = append(langs, lang)
 	}
 	sort.Strings(langs)
-
-	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
-	defer cancel()
-
-	env := opts.Env
-	if len(env) == 0 {
-		env = sanitizedEnv()
-	}
 
 	start := time.Now()
 	var combinedOut bytes.Buffer
@@ -234,6 +275,7 @@ func VerifyNamespace(ctx context.Context, mgr *namespace.Manager, intentID strin
 	outputStr := combinedOut.String()
 	proof := VerificationProof{
 		IntentID:     intentID,
+		OverlayHash:  overlayHash,
 		TestsRun:     testNames,
 		Command:      strings.Join(cmdStrings, " && "),
 		ExitCode:     exitCode,
@@ -246,6 +288,29 @@ func VerifyNamespace(ctx context.Context, mgr *namespace.Manager, intentID strin
 		return proof, fmt.Errorf("%w: exit code %d", ErrVerificationFailed, exitCode)
 	}
 	return proof, nil
+}
+
+func runCompileFallback(ctx context.Context, dir string, env []string, renderedFiles []string) (int, string, string) {
+	switch {
+	case fileExists(filepath.Join(dir, "go.mod")):
+		return execCommand(ctx, dir, env, "go", "test", "-run=^$", "./...")
+	case fileExists(filepath.Join(dir, "Cargo.toml")):
+		return execCommand(ctx, dir, env, "cargo", "check")
+	case fileExists(filepath.Join(dir, "tsconfig.json")):
+		return execCommand(ctx, dir, env, "npx", "tsc", "--noEmit")
+	default:
+		var pyFiles []string
+		for _, f := range renderedFiles {
+			if strings.EqualFold(filepath.Ext(f), ".py") && fileExists(filepath.Join(dir, filepath.FromSlash(f))) {
+				pyFiles = append(pyFiles, f)
+			}
+		}
+		if len(pyFiles) > 0 {
+			args := append([]string{"-m", "py_compile"}, pyFiles...)
+			return execCommand(ctx, dir, env, "python", args...)
+		}
+		return 0, "noop", ""
+	}
 }
 
 func detectTestLanguage(sym store.Symbol) string {
@@ -381,7 +446,21 @@ func runPythonTests(ctx context.Context, dir string, env []string, tests []store
 }
 
 func execCommand(ctx context.Context, dir string, env []string, name string, args ...string) (int, string, string) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	return execCommandWithConfig(ctx, dir, env, repoConfig{}, name, args...)
+}
+
+func execCommandWithConfig(ctx context.Context, dir string, env []string, cfg repoConfig, name string, args ...string) (int, string, string) {
+	runBin := name
+	runArgs := args
+	if sb := strings.ToLower(strings.TrimSpace(cfg.Sandbox)); sb == "docker" || sb == "podman" {
+		cBin, cArgs, err := BuildContainerExec(sb, cfg.SandboxImage, dir, name, args)
+		if err != nil {
+			return 1, "", err.Error()
+		}
+		runBin = cBin
+		runArgs = cArgs
+	}
+	cmd := exec.CommandContext(ctx, runBin, runArgs...)
 	cmd.Dir = dir
 	cmd.Env = env
 
@@ -390,7 +469,7 @@ func execCommand(ctx context.Context, dir string, env []string, name string, arg
 	cmd.Stderr = &buf
 
 	err := cmd.Run()
-	cmdStr := name + " " + strings.Join(args, " ")
+	cmdStr := runBin + " " + strings.Join(runArgs, " ")
 	if err == nil {
 		return 0, cmdStr, buf.String()
 	}

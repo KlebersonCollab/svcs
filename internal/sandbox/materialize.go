@@ -54,11 +54,30 @@ func MaterializeWorkspace(ctx context.Context, mgr *namespace.Manager, intentID 
 	if err != nil {
 		return nil, err
 	}
+	deletedIDs, err := mgr.ListDeletedSymbolIDs(ctx, intentID)
+	if err != nil {
+		return nil, err
+	}
 
 	byFile := make(map[string][]store.Symbol)
 	for _, sym := range overlaySyms {
 		rel := filepath.ToSlash(filepath.Clean(sym.FilePath))
 		byFile[rel] = append(byFile[rel], sym)
+	}
+
+	deletedByFile := make(map[string][]store.Symbol)
+	deletedIDSet := make(map[string]bool, len(deletedIDs))
+	for _, id := range deletedIDs {
+		deletedIDSet[id] = true
+		before, err := mgr.BaseStore().GetSymbol(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("lookup deleted symbol %s: %w", id, err)
+		}
+		rel := filepath.ToSlash(filepath.Clean(before.FilePath))
+		deletedByFile[rel] = append(deletedByFile[rel], before)
 	}
 
 	rootDir, err := os.MkdirTemp(opts.TempBaseDir, "svcs-ws-*")
@@ -108,8 +127,26 @@ func MaterializeWorkspace(ctx context.Context, mgr *namespace.Manager, intentID 
 
 		dstPath := filepath.Join(rootDir, relOS)
 
-		if syms, modified := byFile[relSlash]; modified {
-			if err := renderPatchedFile(ctx, mgr.BaseStore(), path, dstPath, relSlash, syms); err != nil {
+		syms, modified := byFile[relSlash]
+		delSyms, hasDeletions := deletedByFile[relSlash]
+		if modified || hasDeletions {
+			if hasDeletions && !modified {
+				baseSyms, err := mgr.BaseStore().ListSymbolsByFile(ctx, relSlash)
+				if err == nil && len(baseSyms) > 0 {
+					remaining := 0
+					for _, bs := range baseSyms {
+						if !deletedIDSet[bs.ID] {
+							remaining++
+						}
+					}
+					if remaining == 0 {
+						ws.RenderedFiles = append(ws.RenderedFiles, relSlash)
+						renderedSet[relSlash] = true
+						return nil
+					}
+				}
+			}
+			if err := renderPatchedFile(ctx, mgr.BaseStore(), path, dstPath, relSlash, syms, delSyms); err != nil {
 				return err
 			}
 			ws.RenderedFiles = append(ws.RenderedFiles, relSlash)
@@ -145,10 +182,15 @@ func MaterializeWorkspace(ctx context.Context, mgr *namespace.Manager, intentID 
 	return ws, nil
 }
 
-// LinkOrCopyFile safely copies src to dst so sandbox execution never mutates SourceDir via shared inodes.
-func LinkOrCopyFile(src, dst string, _ bool) error {
+// LinkOrCopyFile hardlinks src to dst when supported, falling back to file copy.
+func LinkOrCopyFile(src, dst string, forceCopyFallback bool) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return fmt.Errorf("create parent dir for %s: %w", dst, err)
+	}
+	if !forceCopyFallback {
+		if err := os.Link(src, dst); err == nil {
+			return nil
+		}
 	}
 	return copyFile(src, dst)
 }
@@ -177,7 +219,7 @@ func copyFile(src, dst string) error {
 	return out.Close()
 }
 
-func renderPatchedFile(ctx context.Context, base store.Store, srcPath, dstPath, relSlash string, overlaySyms []store.Symbol) error {
+func renderPatchedFile(ctx context.Context, base store.Store, srcPath, dstPath, relSlash string, overlaySyms, deletedSyms []store.Symbol) error {
 	raw, err := os.ReadFile(srcPath)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", srcPath, err)
@@ -187,10 +229,19 @@ func renderPatchedFile(ctx context.Context, base store.Store, srcPath, dstPath, 
 		startLine int
 		endLine   int
 		body      string
+		isDelete  bool
 	}
 
 	var replacements []replacement
 	var additions []store.Symbol
+
+	for _, del := range deletedSyms {
+		replacements = append(replacements, replacement{
+			startLine: del.StartLine,
+			endLine:   del.EndLine,
+			isDelete:  true,
+		})
+	}
 
 	for _, sym := range overlaySyms {
 		before, err := base.GetSymbol(ctx, sym.ID)
@@ -224,6 +275,13 @@ func renderPatchedFile(ctx context.Context, base store.Store, srcPath, dstPath, 
 			endIdx = len(lines)
 		}
 		if startIdx > endIdx {
+			continue
+		}
+		if rep.isDelete {
+			updated := make([]string, 0, len(lines)-(endIdx-startIdx))
+			updated = append(updated, lines[:startIdx]...)
+			updated = append(updated, lines[endIdx:]...)
+			lines = updated
 			continue
 		}
 		bodyLines := strings.Split(strings.ReplaceAll(rep.body, "\r\n", "\n"), "\n")

@@ -44,14 +44,55 @@ func defaultTools() []ToolDefinition {
 	return []ToolDefinition{
 		{
 			Name:        "graph_query",
-			Description: "Query the AST Graph subgraph surrounding a symbol name or ID.",
+			Description: "Query the AST Graph subgraph surrounding a symbol name or ID with optional view, direction, edge filter, and token budget.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"symbol": map[string]any{"type": "string", "description": "Symbol ID or name"},
-					"depth":  map[string]any{"type": "integer", "description": "Traversal depth (0..10)", "default": 1},
+					"symbol":     map[string]any{"type": "string", "description": "Symbol ID or name"},
+					"depth":      map[string]any{"type": "integer", "description": "Traversal depth (0..10)", "default": 1},
+					"view":       map[string]any{"type": "string", "description": "Projection view: full, skeleton, or hybrid", "default": "full"},
+					"direction":  map[string]any{"type": "string", "description": "Edge direction: both, incoming, or outgoing", "default": "both"},
+					"edge_kinds": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional edge kind filter"},
+					"max_tokens": map[string]any{"type": "integer", "description": "Optional approximate token budget", "default": 0},
 				},
 				"required": []string{"symbol"},
+			},
+		},
+		{
+			Name:        "graph_search",
+			Description: "Full-text search (FTS5) over indexed symbols and ChangeSet intents.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query": map[string]any{"type": "string", "description": "Search query keywords"},
+					"scope": map[string]any{"type": "string", "description": "Search scope: all, symbols, or changesets", "default": "all"},
+					"limit": map[string]any{"type": "integer", "description": "Maximum results per category", "default": 20},
+				},
+				"required": []string{"query"},
+			},
+		},
+		{
+			Name:        "impact_analyze",
+			Description: "Analyze blast radius (direct/transitive callers, affected tests, competing open namespaces) for a symbol or Intent Namespace.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"symbol":    map[string]any{"type": "string", "description": "Symbol ID or name"},
+					"intent_id": map[string]any{"type": "string", "description": "Optional Intent Namespace ID"},
+					"max_depth": map[string]any{"type": "integer", "description": "Max caller traversal depth", "default": 5},
+				},
+			},
+		},
+		{
+			Name:        "svcs_exec",
+			Description: "Programmatic Tool Calling (PTC) sandbox: execute a JavaScript snippet with svcs.* tool bindings in one round-trip.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"code":            map[string]any{"type": "string", "description": "JavaScript body executed inside a function; use return to emit result"},
+					"timeout_seconds": map[string]any{"type": "integer", "description": "Execution timeout in seconds (1..60)", "default": 10},
+				},
+				"required": []string{"code"},
 			},
 		},
 		{
@@ -64,6 +105,19 @@ func defaultTools() []ToolDefinition {
 					"base_changeset_id": map[string]any{"type": "string"},
 				},
 				"required": []string{"intent_id"},
+			},
+		},
+		{
+			Name:        "symbol_add",
+			Description: "Validate and add a new symbol into an Intent Namespace.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"intent_id": map[string]any{"type": "string"},
+					"file_path": map[string]any{"type": "string"},
+					"code":      map[string]any{"type": "string"},
+				},
+				"required": []string{"intent_id", "file_path", "code"},
 			},
 		},
 		{
@@ -92,6 +146,19 @@ func defaultTools() []ToolDefinition {
 			},
 		},
 		{
+			Name:        "symbol_revert",
+			Description: "Revert a single symbol inside an Intent Namespace to a prior ChangeSet snapshot (or clear uncommitted overlay changes if changeset_id is empty).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"intent_id":    map[string]any{"type": "string"},
+					"symbol_id":    map[string]any{"type": "string"},
+					"changeset_id": map[string]any{"type": "string", "description": "Optional ChangeSet ID to restore from"},
+				},
+				"required": []string{"intent_id", "symbol_id"},
+			},
+		},
+		{
 			Name:        "merge_simulate",
 			Description: "Dry-run semantic merge between two Intent Namespaces using Optimistic Contract Locking.",
 			InputSchema: map[string]any{
@@ -101,6 +168,31 @@ func defaultTools() []ToolDefinition {
 					"ns_b": map[string]any{"type": "string"},
 				},
 				"required": []string{"ns_a", "ns_b"},
+			},
+		},
+		{
+			Name:        "merge_apply",
+			Description: "Simulate and materialize a conflict-free semantic merge of two Intent Namespaces into target_ns.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"ns_a":      map[string]any{"type": "string"},
+					"ns_b":      map[string]any{"type": "string"},
+					"target_ns": map[string]any{"type": "string", "description": "Optional target namespace ID"},
+				},
+				"required": []string{"ns_a", "ns_b"},
+			},
+		},
+		{
+			Name:        "namespace_rebase",
+			Description: "Rebase an Intent Namespace onto the latest base store, reporting any base-drift conflicts.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"intent_id":         map[string]any{"type": "string"},
+					"base_changeset_id": map[string]any{"type": "string"},
+				},
+				"required": []string{"intent_id"},
 			},
 		},
 		{
@@ -182,8 +274,12 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 	switch strings.ReplaceAll(name, ".", "_") {
 	case "graph_query":
 		var args struct {
-			Symbol string `json:"symbol"`
-			Depth  *int   `json:"depth"`
+			Symbol    string   `json:"symbol"`
+			Depth     *int     `json:"depth"`
+			View      string   `json:"view"`
+			Direction string   `json:"direction"`
+			EdgeKinds []string `json:"edge_kinds"`
+			MaxTokens int      `json:"max_tokens"`
 		}
 		if err := decodeToolArgs(rawArgs, &args); err != nil {
 			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
@@ -195,14 +291,91 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		if args.Depth != nil {
 			depth = *args.Depth
 		}
-		sub, err := graph.Query(ctx, s.store, args.Symbol, depth)
+		var edgeKinds []store.EdgeKind
+		for _, k := range args.EdgeKinds {
+			edgeKinds = append(edgeKinds, store.EdgeKind(k))
+		}
+		sub, err := graph.QueryWithOptions(ctx, s.store, args.Symbol, graph.QueryOptions{
+			Depth:     depth,
+			View:      args.View,
+			Direction: args.Direction,
+			EdgeKinds: edgeKinds,
+			MaxTokens: args.MaxTokens,
+		})
 		if err != nil {
-			if errors.Is(err, graph.ErrInvalidDepth) {
+			if errors.Is(err, graph.ErrInvalidDepth) || errors.Is(err, graph.ErrInvalidQueryOption) {
 				return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
 			}
 			return toolErrorResult(err), nil
 		}
 		return toolJSONResult(sub)
+
+	case "graph_search":
+		var args struct {
+			Query string `json:"query"`
+			Scope string `json:"scope"`
+			Limit int    `json:"limit"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if strings.TrimSpace(args.Query) == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required field: query"}
+		}
+		res, err := graph.Search(ctx, s.store, graph.SearchOptions{
+			Query: args.Query,
+			Scope: args.Scope,
+			Limit: args.Limit,
+		})
+		if err != nil {
+			if errors.Is(err, graph.ErrInvalidSearchOption) {
+				return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+			}
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(res)
+
+	case "impact_analyze":
+		var args struct {
+			Symbol   string `json:"symbol"`
+			IntentID string `json:"intent_id"`
+			MaxDepth int    `json:"max_depth"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if args.Symbol == "" && args.IntentID == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required field: symbol or intent_id"}
+		}
+		report, err := graph.AnalyzeImpact(ctx, s.store, s.namespaces, graph.ImpactOptions{
+			Symbol:   args.Symbol,
+			IntentID: args.IntentID,
+			MaxDepth: args.MaxDepth,
+		})
+		if err != nil {
+			if errors.Is(err, graph.ErrInvalidQueryOption) {
+				return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+			}
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(report)
+
+	case "svcs_exec":
+		var args struct {
+			Code           string `json:"code"`
+			TimeoutSeconds int    `json:"timeout_seconds"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if strings.TrimSpace(args.Code) == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required field: code"}
+		}
+		res, err := s.execPTC(ctx, args.Code, args.TimeoutSeconds)
+		if err != nil {
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(res)
 
 	case "namespace_fork":
 		if s.namespaces == nil {
@@ -227,6 +400,30 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		}
 		return toolJSONResult(ns)
 
+	case "symbol_add":
+		if s.namespaces == nil {
+			return toolErrorResult(errors.New("namespace manager not configured")), nil
+		}
+		var args struct {
+			IntentID string `json:"intent_id"`
+			FilePath string `json:"file_path"`
+			Code     string `json:"code"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if args.IntentID == "" || args.FilePath == "" || args.Code == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required fields: intent_id, file_path, code"}
+		}
+		sym, err := s.namespaces.AddSymbol(ctx, args.IntentID, args.FilePath, args.Code)
+		if err != nil {
+			if errors.Is(err, namespace.ErrInvalidSymbolPatch) {
+				return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+			}
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(sym)
+
 	case "symbol_patch":
 		if s.namespaces == nil {
 			return toolErrorResult(errors.New("namespace manager not configured")), nil
@@ -249,6 +446,16 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			}
 			return toolErrorResult(err), nil
 		}
+		competing, _ := s.namespaces.CompetingNamespacesForSymbol(ctx, args.IntentID, args.SymbolID)
+		if len(competing) > 0 {
+			return toolJSONResult(struct {
+				store.Symbol
+				AdvisoryWarnings []string `json:"advisory_warnings"`
+			}{
+				Symbol:           sym,
+				AdvisoryWarnings: []string{fmt.Sprintf("symbol %s is also modified in active namespace(s): %s", args.SymbolID, strings.Join(competing, ", "))},
+			})
+		}
 		return toolJSONResult(sym)
 
 	case "symbol_delete":
@@ -268,7 +475,32 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		if err := s.namespaces.DeleteSymbol(ctx, args.IntentID, args.SymbolID); err != nil {
 			return toolErrorResult(err), nil
 		}
-		return toolJSONResult(map[string]any{"deleted": true, "intent_id": args.IntentID, "symbol_id": args.SymbolID})
+		resp := map[string]any{"deleted": true, "intent_id": args.IntentID, "symbol_id": args.SymbolID}
+		if competing, _ := s.namespaces.CompetingNamespacesForSymbol(ctx, args.IntentID, args.SymbolID); len(competing) > 0 {
+			resp["advisory_warnings"] = []string{fmt.Sprintf("symbol %s is also modified in active namespace(s): %s", args.SymbolID, strings.Join(competing, ", "))}
+		}
+		return toolJSONResult(resp)
+
+	case "symbol_revert":
+		if s.namespaces == nil {
+			return toolErrorResult(errors.New("namespace manager not configured")), nil
+		}
+		var args struct {
+			IntentID    string `json:"intent_id"`
+			SymbolID    string `json:"symbol_id"`
+			ChangeSetID string `json:"changeset_id"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if args.IntentID == "" || args.SymbolID == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required fields: intent_id, symbol_id"}
+		}
+		sym, err := s.namespaces.RevertSymbol(ctx, args.IntentID, args.SymbolID, args.ChangeSetID)
+		if err != nil {
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(sym)
 
 	case "merge_simulate":
 		if s.namespaces == nil {
@@ -286,6 +518,47 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		}
 		res, err := merge.Simulate(ctx, s.namespaces, args.NsA, args.NsB)
 		if err != nil && !errors.Is(err, merge.ErrSymbolCollision) && !errors.Is(err, merge.ErrContractConflict) {
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(res)
+
+	case "merge_apply":
+		if s.namespaces == nil {
+			return toolErrorResult(errors.New("namespace manager not configured")), nil
+		}
+		var args struct {
+			NsA      string `json:"ns_a"`
+			NsB      string `json:"ns_b"`
+			TargetNS string `json:"target_ns"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if args.NsA == "" || args.NsB == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required fields: ns_a, ns_b"}
+		}
+		res, err := merge.Apply(ctx, s.namespaces, args.NsA, args.NsB, args.TargetNS)
+		if err != nil {
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(res)
+
+	case "namespace_rebase":
+		if s.namespaces == nil {
+			return toolErrorResult(errors.New("namespace manager not configured")), nil
+		}
+		var args struct {
+			IntentID        string `json:"intent_id"`
+			BaseChangeSetID string `json:"base_changeset_id"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if args.IntentID == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required field: intent_id"}
+		}
+		res, err := s.namespaces.Rebase(ctx, args.IntentID, args.BaseChangeSetID)
+		if err != nil {
 			return toolErrorResult(err), nil
 		}
 		return toolJSONResult(res)
@@ -373,12 +646,12 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 		if s.namespaces == nil {
 			return toolErrorResult(errors.New("namespace manager not configured")), nil
 		}
-		list, err := s.namespaces.List(ctx)
+		list, err := s.namespaces.ListWithLeases(ctx)
 		if err != nil {
 			return toolErrorResult(err), nil
 		}
 		if list == nil {
-			list = []namespace.Namespace{}
+			list = []namespace.NamespaceLeaseInfo{}
 		}
 		return toolJSONResult(list)
 
@@ -421,10 +694,12 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required fields: intent_id, intent"}
 		}
 		cs, err := graph.CommitChangeSet(ctx, s.namespaces, args.IntentID, graph.ChangeSetOptions{
-			ParentID:          args.ParentID,
-			Intent:            args.Intent,
-			VerificationProof: args.VerificationProof,
-			AllowUnverified:   args.AllowUnverified,
+			ParentID:           args.ParentID,
+			Intent:             args.Intent,
+			VerificationProof:  args.VerificationProof,
+			AllowUnverified:    args.AllowUnverified,
+			RequireOverlayHash: true,
+			CheckBaseDrift:     true,
 		})
 		if err != nil {
 			if errors.Is(err, graph.ErrMissingIntent) {

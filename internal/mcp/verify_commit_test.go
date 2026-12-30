@@ -167,3 +167,85 @@ func TestMCPVerifyAndCommitValidationAndFailure(t *testing.T) {
 		t.Fatalf("expected IsError=true for failing verification proof")
 	}
 }
+
+func TestMCPSymbolAddVerifyAndStrictOverlayHash(t *testing.T) {
+	ctx := context.Background()
+	srv, st, _, _, _ := setupVerifyCommitServer(t)
+
+	// 1. Fork namespace and call symbol_add to add a new Go helper.
+	rawFork := srv.HandleRaw(ctx, []byte(`{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"namespace_fork","arguments":{"intent_id":"intent-add"}}}`))
+	var forkResp struct {
+		Error *mcp.RPCError `json:"error"`
+	}
+	_ = json.Unmarshal(rawFork, &forkResp)
+	if forkResp.Error != nil {
+		t.Fatalf("namespace_fork error = %+v", forkResp.Error)
+	}
+
+	addArgs, _ := json.Marshal(map[string]any{
+		"intent_id": "intent-add",
+		"file_path": "discount.go",
+		"code":      "func CalculateDiscount(v float64) float64 {\n\treturn v * 0.05\n}",
+	})
+	rawAdd := srv.HandleRaw(ctx, []byte(`{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"symbol_add","arguments":`+string(addArgs)+`}}`))
+	var addResp struct {
+		Result mcp.CallToolResult `json:"result"`
+		Error  *mcp.RPCError      `json:"error"`
+	}
+	if err := json.Unmarshal(rawAdd, &addResp); err != nil {
+		t.Fatalf("unmarshal symbol_add: %v", err)
+	}
+	if addResp.Error != nil || addResp.Result.IsError {
+		t.Fatalf("symbol_add failed: err=%+v res=%+v", addResp.Error, addResp.Result)
+	}
+
+	// 2. Reject unbound manual proof without overlay_hash.
+	rawBadCommit := srv.HandleRaw(ctx, []byte(`{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"namespace_commit","arguments":{"intent_id":"intent-add","intent":"Unbound proof","verification_proof":"{\"exit_code\":0}"}}}`))
+	var badCommitResp struct {
+		Result mcp.CallToolResult `json:"result"`
+	}
+	_ = json.Unmarshal(rawBadCommit, &badCommitResp)
+	if !badCommitResp.Result.IsError {
+		t.Fatalf("expected namespace_commit to reject unbound proof without overlay_hash")
+	}
+
+	// 3. Verify namespace, obtain overlay_hash-bound proof, and commit.
+	rawVerify := srv.HandleRaw(ctx, []byte(`{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"namespace_verify","arguments":{"intent_id":"intent-add"}}}`))
+	var verifyResp struct {
+		Result mcp.CallToolResult `json:"result"`
+		Error  *mcp.RPCError      `json:"error"`
+	}
+	_ = json.Unmarshal(rawVerify, &verifyResp)
+	if verifyResp.Error != nil || verifyResp.Result.IsError {
+		t.Fatalf("namespace_verify failed: err=%+v res=%+v", verifyResp.Error, verifyResp.Result)
+	}
+
+	var proof sandbox.VerificationProof
+	if err := json.Unmarshal([]byte(verifyResp.Result.Content[0].Text), &proof); err != nil {
+		t.Fatalf("unmarshal proof: %v", err)
+	}
+	if proof.OverlayHash == "" {
+		t.Fatalf("expected VerificationProof.OverlayHash to be populated, got %+v", proof)
+	}
+
+	proofJSON, _ := json.Marshal(proof)
+	commitArgs, _ := json.Marshal(map[string]any{
+		"intent_id":          "intent-add",
+		"intent":             "Add CalculateDiscount helper",
+		"verification_proof": string(proofJSON),
+	})
+	rawCommit := srv.HandleRaw(ctx, []byte(`{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"namespace_commit","arguments":`+string(commitArgs)+`}}`))
+	var commitResp struct {
+		Result mcp.CallToolResult `json:"result"`
+		Error  *mcp.RPCError      `json:"error"`
+	}
+	_ = json.Unmarshal(rawCommit, &commitResp)
+	if commitResp.Error != nil || commitResp.Result.IsError {
+		t.Fatalf("namespace_commit failed: err=%+v res=%+v", commitResp.Error, commitResp.Result)
+	}
+
+	found, err := st.FindSymbolsByName(ctx, "CalculateDiscount")
+	if err != nil || len(found) != 1 {
+		t.Fatalf("expected CalculateDiscount in store, got len=%d err=%v", len(found), err)
+	}
+}

@@ -187,3 +187,27 @@ func TestMoveAndEditPreservesSymbolID(t *testing.T) {
 		t.Fatalf("expected Symbol ID preserved on move+edit: got %q, want %q", moved.ID, orig.ID)
 	}
 }
+
+func TestChangeSetSymbolsIndexAndQuery(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+
+	cs := store.ChangeSet{
+		ID:                "cs_idx_1",
+		Intent:            "Add billing tax helper",
+		SemanticDiff:      `{"intent_id":"i1","changes":[{"symbol_id":"sym_tax_1","name":"CalculateTax","kind":"function","file_path":"billing.go","change_type":"added","after_signature":"func CalculateTax()","after_content_hash":"abc","summary":"added"}]}`,
+		VerificationProof: `{"exit_code":0}`,
+		CreatedAt:         "2026-12-30T10:00:00Z",
+	}
+	if err := st.SaveChangeSet(ctx, cs); err != nil {
+		t.Fatalf("SaveChangeSet error = %v", err)
+	}
+
+	matches, err := st.FindChangeSetsBySymbol(ctx, "sym_tax_1", "CalculateTax")
+	if err != nil {
+		t.Fatalf("FindChangeSetsBySymbol error = %v", err)
+	}
+	if len(matches) != 1 || matches[0].ID != "cs_idx_1" {
+		t.Fatalf("expected [cs_idx_1], got %+v", matches)
+	}
+}

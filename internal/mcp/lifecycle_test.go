@@ -187,7 +187,7 @@ func TestMCPNamespaceListDiscardAndAutoCloseOnCommit(t *testing.T) {
 	if _, err := mgr.PatchSymbol(ctx, "ns-keep", calcTax.ID, "func CalculateTax(v float64) float64 {\n\treturn v * 0.3\n}"); err != nil {
 		t.Fatalf("PatchSymbol ns-keep: %v", err)
 	}
-	commitReq := `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"namespace_commit","arguments":{"intent_id":"ns-keep","intent":"Raise tax to 30%","verification_proof":"{\"exit_code\":0}"}}}`
+	commitReq := `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"namespace_commit","arguments":{"intent_id":"ns-keep","intent":"Raise tax to 30%","verification_proof":"{\"exit_code\":0}","allow_unverified":true}}}`
 	var commitResp struct {
 		Result mcp.CallToolResult `json:"result"`
 		Error  *mcp.RPCError      `json:"error"`

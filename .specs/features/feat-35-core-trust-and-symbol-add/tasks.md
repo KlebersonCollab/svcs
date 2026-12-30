@@ -1,0 +1,10 @@
+# Tasks: Core Trust Hardening, Sandbox Tombstones, and symbol_add MCP Tool
+
+| Status | ID | Type | Description | Target Files | Dependencies | Evidence |
+|---|---|---|---|---|---|---|
+| [x] | TASK-01 | test | Add failing tests for tombstone materialization, compile-first 0-test verification, `overlay_hash` proof binding, `symbol_add` MCP tool, and indexed `changeset_symbols` history | `internal/sandbox/sandbox_test.go`, `internal/mcp/verify_commit_test.go`, `internal/store/sqlite_test.go` | None | Red-phase verified (`FindChangeSetsBySymbol`, `OverlayHash` undefined) |
+| [x] | TASK-02 | feat | Implement `ComputeOverlayHash` and strict `overlay_hash` validation in `BuildChangeSet`/`CommitChangeSet` | `internal/namespace/manager.go`, `internal/graph/changeset.go`, `internal/mcp/lifecycle_test.go` | TASK-01 | `go test ./internal/namespace ./internal/graph ./internal/mcp` PASS |
+| [x] | TASK-03 | fix | Apply `ListDeletedSymbolIDs` tombstones and hardlink-first `LinkOrCopyFile` in `MaterializeWorkspace`, and add compile-first 0-test verification + `OverlayHash` in `VerifyNamespace` | `internal/sandbox/materialize.go`, `internal/sandbox/runner.go` | TASK-02 | `go test ./internal/sandbox` PASS |
+| [x] | TASK-04 | feat | Expose `symbol_add` MCP tool in `internal/mcp/tools.go` | `internal/mcp/tools.go` | TASK-01 | `go test ./internal/mcp` (`TestMCPSymbolAddVerifyAndStrictOverlayHash`) PASS |
+| [x] | TASK-05 | feat | Add `changeset_symbols` index table + backfill in `internal/store/sqlite.go` and update `GraphHistoryProvider.Why` to use indexed SQL | `internal/store/store.go`, `internal/store/sqlite.go`, `internal/mcp/history.go` | TASK-01 | `go test ./internal/store ./internal/mcp` PASS |
+| [x] | TASK-06 | review | Run full Go, Node, and Python test suites, `run-sdd-review.js feat-35-core-trust-and-symbol-add`, and update `STATE.md` / `ROADMAP.md` | `.specs/project/STATE.md`, `.specs/project/ROADMAP.md` | TASK-02, TASK-03, TASK-04, TASK-05 | 13/13 Go, 13/13 Node, 3/3 Python PASS |

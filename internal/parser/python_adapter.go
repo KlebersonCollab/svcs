@@ -22,6 +22,10 @@ func parsePython(ctx context.Context, filePath string, src []byte) (ParseResult,
 	for i := 0; i < int(root.ChildCount()); i++ {
 		node := root.Child(i)
 		switch node.Type() {
+		case "import_statement", "import_from_statement":
+			if imp := strings.TrimSpace(node.Content(src)); imp != "" {
+				res.Imports = append(res.Imports, imp)
+			}
 		case "function_definition":
 			sym := extractPythonFunc(node, filePath, src, "function")
 			if strings.HasPrefix(sym.Name, "test_") {
@@ -32,6 +36,18 @@ func parsePython(ctx context.Context, filePath string, src []byte) (ParseResult,
 		case "class_definition":
 			sym := extractPythonClass(node, filePath, src)
 			res.Symbols = append(res.Symbols, sym)
+			if sup := node.ChildByFieldName("superclasses"); sup != nil {
+				for j := 0; j < int(sup.NamedChildCount()); j++ {
+					base := strings.TrimSpace(sup.NamedChild(j).Content(src))
+					if base != "" && base != "object" && base != sym.Name {
+						res.Edges = append(res.Edges, RawEdge{
+							FromName: sym.Name,
+							ToName:   base,
+							Kind:     store.EdgeImplements,
+						})
+					}
+				}
+			}
 			appendCallEdges(node, src, sym.Name, false, "call", pythonCalleeName, &res.Edges)
 		}
 	}

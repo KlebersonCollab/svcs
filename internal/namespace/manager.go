@@ -2,11 +2,14 @@ package namespace
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -61,6 +64,14 @@ CREATE INDEX IF NOT EXISTS idx_ns_edges_to ON namespace_edges(intent_id, to_id);
 CREATE TABLE IF NOT EXISTS namespace_deletions (
 	intent_id TEXT NOT NULL,
 	symbol_id TEXT NOT NULL,
+	PRIMARY KEY (intent_id, symbol_id),
+	FOREIGN KEY (intent_id) REFERENCES namespaces(intent_id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS namespace_base_hashes (
+	intent_id TEXT NOT NULL,
+	symbol_id TEXT NOT NULL,
+	base_content_hash TEXT NOT NULL,
 	PRIMARY KEY (intent_id, symbol_id),
 	FOREIGN KEY (intent_id) REFERENCES namespaces(intent_id) ON DELETE CASCADE
 );
@@ -225,7 +236,10 @@ func (m *Manager) DeleteSymbol(ctx context.Context, intentID, symbolID string) e
 		return fmt.Errorf("delete overlay symbol %s: %w", symbolID, err)
 	}
 
-	if _, err := m.base.GetSymbol(ctx, symbolID); err == nil {
+	if baseSym, err := m.base.GetSymbol(ctx, symbolID); err == nil {
+		if err := m.recordBaseHash(ctx, intentID, symbolID, baseSym.ContentHash); err != nil {
+			return err
+		}
 		if _, err := m.db.ExecContext(ctx,
 			`INSERT OR IGNORE INTO namespace_deletions (intent_id, symbol_id) VALUES (?, ?)`,
 			intentID, symbolID,
@@ -533,6 +547,382 @@ func (m *Manager) EffectiveEdgesTo(ctx context.Context, intentID, toID string) (
 			seen[e] = true
 			out = append(out, e)
 		}
+	}
+	return out, nil
+}
+
+// ComputeOverlayHash returns a deterministic SHA-256 hex digest of all overlay symbols and tombstones in intentID.
+func (m *Manager) ComputeOverlayHash(ctx context.Context, intentID string) (string, error) {
+	if _, err := m.Get(ctx, intentID); err != nil {
+		return "", err
+	}
+	overlaySyms, err := m.ListOverlaySymbols(ctx, intentID)
+	if err != nil {
+		return "", err
+	}
+	delIDs, err := m.ListDeletedSymbolIDs(ctx, intentID)
+	if err != nil {
+		return "", err
+	}
+
+	sort.Slice(overlaySyms, func(i, j int) bool {
+		return overlaySyms[i].ID < overlaySyms[j].ID
+	})
+	sort.Strings(delIDs)
+
+	h := sha256.New()
+	h.Write([]byte("intent:" + intentID + "\n"))
+	for _, s := range overlaySyms {
+		h.Write([]byte("sym:" + s.ID + "|" + s.FilePath + "|" + s.Kind + "|" + s.Name + "|" + s.Signature + "|" + s.ContentHash + "\n"))
+	}
+	for _, id := range delIDs {
+		h.Write([]byte("del:" + id + "\n"))
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// BaseDrift describes a symbol whose base store state changed after being touched by an Intent Namespace.
+type BaseDrift struct {
+	SymbolID    string `json:"symbol_id"`
+	SymbolName  string `json:"symbol_name"`
+	FilePath    string `json:"file_path"`
+	ForkHash    string `json:"fork_hash"`
+	CurrentHash string `json:"current_hash"`
+}
+
+// RebaseConflict describes a base-drift conflict encountered during namespace_rebase.
+type RebaseConflict struct {
+	SymbolID   string `json:"symbol_id"`
+	SymbolName string `json:"symbol_name"`
+	FilePath   string `json:"file_path"`
+	Reason     string `json:"reason"`
+}
+
+// RebaseResult summarizes the outcome of namespace_rebase.
+type RebaseResult struct {
+	IntentID        string           `json:"intent_id"`
+	BaseChangeSetID string           `json:"base_changeset_id"`
+	Rebased         bool             `json:"rebased"`
+	Conflicts       []RebaseConflict `json:"conflicts"`
+}
+
+// SymbolOverlap records a shared symbol touched by another active namespace.
+type SymbolOverlap struct {
+	SymbolID   string   `json:"symbol_id"`
+	Namespaces []string `json:"namespaces"`
+}
+
+// NamespaceLeaseInfo extends Namespace with touched symbols and advisory overlaps.
+type NamespaceLeaseInfo struct {
+	Namespace
+	TouchedSymbols []string        `json:"touched_symbols"`
+	Overlaps       []SymbolOverlap `json:"overlaps"`
+}
+
+func (m *Manager) recordBaseHash(ctx context.Context, intentID, symbolID, baseContentHash string) error {
+	if baseContentHash == "" {
+		return nil
+	}
+	_, err := m.db.ExecContext(ctx, `
+		INSERT OR IGNORE INTO namespace_base_hashes (intent_id, symbol_id, base_content_hash)
+		VALUES (?, ?, ?)
+	`, intentID, symbolID, baseContentHash)
+	if err != nil {
+		return fmt.Errorf("record base hash for %s: %w", symbolID, err)
+	}
+	return nil
+}
+
+// DetectBaseDrift returns any symbols touched in intentID whose base ContentHash has diverged.
+func (m *Manager) DetectBaseDrift(ctx context.Context, intentID string) ([]BaseDrift, error) {
+	if _, err := m.Get(ctx, intentID); err != nil {
+		return nil, err
+	}
+	rows, err := m.db.QueryContext(ctx, `
+		SELECT symbol_id, base_content_hash FROM namespace_base_hashes WHERE intent_id = ?
+	`, intentID)
+	if err != nil {
+		return nil, fmt.Errorf("query base hashes: %w", err)
+	}
+	type tracked struct {
+		id   string
+		hash string
+	}
+	var items []tracked
+	for rows.Next() {
+		var t tracked
+		if err := rows.Scan(&t.id, &t.hash); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		items = append(items, t)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+
+	var drifts []BaseDrift
+	for _, item := range items {
+		cur, err := m.base.GetSymbol(ctx, item.id)
+		if errors.Is(err, store.ErrNotFound) {
+			drifts = append(drifts, BaseDrift{
+				SymbolID:    item.id,
+				ForkHash:    item.hash,
+				CurrentHash: "deleted",
+			})
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if cur.ContentHash != item.hash {
+			drifts = append(drifts, BaseDrift{
+				SymbolID:    item.id,
+				SymbolName:  cur.Name,
+				FilePath:    cur.FilePath,
+				ForkHash:    item.hash,
+				CurrentHash: cur.ContentHash,
+			})
+		}
+	}
+	return drifts, nil
+}
+
+// Rebase checks base drift for intentID and updates base_changeset_id + base hashes if conflict-free.
+func (m *Manager) Rebase(ctx context.Context, intentID, baseChangeSetID string) (RebaseResult, error) {
+	ns, err := m.Get(ctx, intentID)
+	if err != nil {
+		return RebaseResult{}, err
+	}
+	drifts, err := m.DetectBaseDrift(ctx, intentID)
+	if err != nil {
+		return RebaseResult{}, err
+	}
+
+	overlayMap := make(map[string]store.Symbol)
+	if overlaySyms, err := m.ListOverlaySymbols(ctx, intentID); err == nil {
+		for _, s := range overlaySyms {
+			overlayMap[s.ID] = s
+		}
+	}
+
+	var conflicts []RebaseConflict
+	for _, d := range drifts {
+		if ov, ok := overlayMap[d.SymbolID]; ok && ov.ContentHash == d.CurrentHash {
+			continue
+		}
+		conflicts = append(conflicts, RebaseConflict{
+			SymbolID:   d.SymbolID,
+			SymbolName: d.SymbolName,
+			FilePath:   d.FilePath,
+			Reason:     fmt.Sprintf("base symbol changed since fork (%s -> %s)", d.ForkHash, d.CurrentHash),
+		})
+	}
+	if len(conflicts) > 0 {
+		return RebaseResult{
+			IntentID:        intentID,
+			BaseChangeSetID: ns.BaseChangeSetID,
+			Rebased:         false,
+			Conflicts:       conflicts,
+		}, nil
+	}
+
+	newBase := baseChangeSetID
+	if newBase == "" {
+		newBase = ns.BaseChangeSetID
+	}
+	if _, err := m.db.ExecContext(ctx,
+		`UPDATE namespaces SET base_changeset_id = ? WHERE intent_id = ?`,
+		newBase, intentID,
+	); err != nil {
+		return RebaseResult{}, fmt.Errorf("update base_changeset_id: %w", err)
+	}
+	for _, d := range drifts {
+		if _, err := m.db.ExecContext(ctx,
+			`UPDATE namespace_base_hashes SET base_content_hash = ? WHERE intent_id = ? AND symbol_id = ?`,
+			d.CurrentHash, intentID, d.SymbolID,
+		); err != nil {
+			return RebaseResult{}, fmt.Errorf("update base hash for %s: %w", d.SymbolID, err)
+		}
+	}
+
+	return RebaseResult{
+		IntentID:        intentID,
+		BaseChangeSetID: newBase,
+		Rebased:         true,
+		Conflicts:       []RebaseConflict{},
+	}, nil
+}
+
+// RevertSymbol restores symbolID inside intentID from targetChangeSetID (or clears uncommitted overlay edits if empty).
+func (m *Manager) RevertSymbol(ctx context.Context, intentID, symbolID, targetChangeSetID string) (store.Symbol, error) {
+	if _, err := m.Get(ctx, intentID); err != nil {
+		return store.Symbol{}, err
+	}
+	if symbolID == "" {
+		return store.Symbol{}, fmt.Errorf("%w: symbol_id is required", store.ErrNotFound)
+	}
+
+	if targetChangeSetID == "" {
+		if _, err := m.db.ExecContext(ctx,
+			`DELETE FROM namespace_edges WHERE intent_id = ? AND from_id = ?`,
+			intentID, symbolID,
+		); err != nil {
+			return store.Symbol{}, err
+		}
+		if _, err := m.db.ExecContext(ctx,
+			`DELETE FROM namespace_symbols WHERE intent_id = ? AND id = ?`,
+			intentID, symbolID,
+		); err != nil {
+			return store.Symbol{}, err
+		}
+		if _, err := m.db.ExecContext(ctx,
+			`DELETE FROM namespace_deletions WHERE intent_id = ? AND symbol_id = ?`,
+			intentID, symbolID,
+		); err != nil {
+			return store.Symbol{}, err
+		}
+		if _, err := m.db.ExecContext(ctx,
+			`DELETE FROM namespace_base_hashes WHERE intent_id = ? AND symbol_id = ?`,
+			intentID, symbolID,
+		); err != nil {
+			return store.Symbol{}, err
+		}
+		sym, err := m.base.GetSymbol(ctx, symbolID)
+		if errors.Is(err, store.ErrNotFound) {
+			return store.Symbol{ID: symbolID}, nil
+		}
+		return sym, err
+	}
+
+	snap, err := m.base.GetSymbolSnapshot(ctx, targetChangeSetID, symbolID)
+	if err != nil {
+		return store.Symbol{}, err
+	}
+	return m.PatchSymbol(ctx, intentID, symbolID, snap.Body)
+}
+
+// ApplyMergedState populates targetNS with combined symbols, edges, and tombstones atomically.
+func (m *Manager) ApplyMergedState(ctx context.Context, targetNS string, syms []store.Symbol, edges []store.Edge, deletedIDs []string) error {
+	for _, sym := range syms {
+		var symEdges []store.Edge
+		for _, e := range edges {
+			if e.FromID == sym.ID {
+				symEdges = append(symEdges, e)
+			}
+		}
+		if err := m.saveOverlaySymbol(ctx, targetNS, sym, symEdges); err != nil {
+			return err
+		}
+		if baseSym, err := m.base.GetSymbol(ctx, sym.ID); err == nil {
+			if err := m.recordBaseHash(ctx, targetNS, sym.ID, baseSym.ContentHash); err != nil {
+				return err
+			}
+		}
+	}
+	for _, id := range deletedIDs {
+		if _, err := m.db.ExecContext(ctx,
+			`INSERT OR IGNORE INTO namespace_deletions (intent_id, symbol_id) VALUES (?, ?)`,
+			targetNS, id,
+		); err != nil {
+			return fmt.Errorf("apply merged tombstone %s: %w", id, err)
+		}
+		if baseSym, err := m.base.GetSymbol(ctx, id); err == nil {
+			if err := m.recordBaseHash(ctx, targetNS, id, baseSym.ContentHash); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// CompetingNamespacesForSymbol returns other active namespace IDs currently touching symbolID.
+func (m *Manager) CompetingNamespacesForSymbol(ctx context.Context, intentID, symbolID string) ([]string, error) {
+	all, err := m.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, ns := range all {
+		if ns.IntentID == intentID {
+			continue
+		}
+		var count int
+		_ = m.db.QueryRowContext(ctx, `
+			SELECT (
+				(SELECT COUNT(1) FROM namespace_symbols WHERE intent_id = ? AND id = ?) +
+				(SELECT COUNT(1) FROM namespace_deletions WHERE intent_id = ? AND symbol_id = ?)
+			)
+		`, ns.IntentID, symbolID, ns.IntentID, symbolID).Scan(&count)
+		if count > 0 {
+			out = append(out, ns.IntentID)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// ListWithLeases returns all active namespaces with touched_symbols and advisory overlaps.
+func (m *Manager) ListWithLeases(ctx context.Context) ([]NamespaceLeaseInfo, error) {
+	all, err := m.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	symOwners := make(map[string][]string)
+	touchedByNS := make(map[string][]string, len(all))
+	for _, ns := range all {
+		seen := make(map[string]bool)
+		var touched []string
+		if syms, err := m.ListOverlaySymbols(ctx, ns.IntentID); err == nil {
+			for _, s := range syms {
+				if !seen[s.ID] {
+					seen[s.ID] = true
+					touched = append(touched, s.ID)
+					symOwners[s.ID] = append(symOwners[s.ID], ns.IntentID)
+				}
+			}
+		}
+		if dels, err := m.ListDeletedSymbolIDs(ctx, ns.IntentID); err == nil {
+			for _, id := range dels {
+				if !seen[id] {
+					seen[id] = true
+					touched = append(touched, id)
+					symOwners[id] = append(symOwners[id], ns.IntentID)
+				}
+			}
+		}
+		sort.Strings(touched)
+		touchedByNS[ns.IntentID] = touched
+	}
+
+	out := make([]NamespaceLeaseInfo, 0, len(all))
+	for _, ns := range all {
+		touched := touchedByNS[ns.IntentID]
+		if touched == nil {
+			touched = []string{}
+		}
+		overlaps := []SymbolOverlap{}
+		for _, symID := range touched {
+			var others []string
+			for _, owner := range symOwners[symID] {
+				if owner != ns.IntentID {
+					others = append(others, owner)
+				}
+			}
+			if len(others) > 0 {
+				sort.Strings(others)
+				overlaps = append(overlaps, SymbolOverlap{
+					SymbolID:   symID,
+					Namespaces: others,
+				})
+			}
+		}
+		out = append(out, NamespaceLeaseInfo{
+			Namespace:      ns,
+			TouchedSymbols: touched,
+			Overlaps:       overlaps,
+		})
 	}
 	return out, nil
 }

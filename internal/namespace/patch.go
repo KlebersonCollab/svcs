@@ -71,6 +71,12 @@ func (m *Manager) PatchSymbol(ctx context.Context, intentID, symbolID, newCode s
 		return store.Symbol{}, err
 	}
 
+	if baseSym, baseErr := m.base.GetSymbol(ctx, existing.ID); baseErr == nil {
+		if err := m.recordBaseHash(ctx, intentID, existing.ID, baseSym.ContentHash); err != nil {
+			return store.Symbol{}, err
+		}
+	}
+
 	if err := m.saveOverlaySymbol(ctx, intentID, updated, edges); err != nil {
 		return store.Symbol{}, err
 	}

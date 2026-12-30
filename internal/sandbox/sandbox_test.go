@@ -440,3 +440,96 @@ func TestVerifyNamespace_PolyglotDispatchNotRoutedToGo(t *testing.T) {
 		t.Fatalf("expected cargo test dispatch for rust test, got %q", proof.Command)
 	}
 }
+
+func TestMaterializeWorkspace_AppliesSymbolDeletions(t *testing.T) {
+	ctx := context.Background()
+	testSrc := `package billing
+
+import "testing"
+
+func TestCalculateTax(t *testing.T) {
+	if CalculateTax(100) != 10 {
+		t.Fatalf("unexpected tax")
+	}
+}
+`
+	repoDir, _, mgr, calcTax := setupTestRepo(t, testSrc)
+
+	if _, err := mgr.Fork(ctx, "intent-del", "cs_0"); err != nil {
+		t.Fatalf("Fork error = %v", err)
+	}
+	if err := mgr.DeleteSymbol(ctx, "intent-del", calcTax.ID); err != nil {
+		t.Fatalf("DeleteSymbol error = %v", err)
+	}
+
+	ws, err := sandbox.MaterializeWorkspace(ctx, mgr, "intent-del", sandbox.MaterializeOptions{
+		SourceDir:   repoDir,
+		TempBaseDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("MaterializeWorkspace error = %v", err)
+	}
+	t.Cleanup(func() { _ = ws.Cleanup() })
+
+	renderedBytes, err := os.ReadFile(filepath.Join(ws.RootDir, "billing.go"))
+	if err != nil {
+		t.Fatalf("read materialized billing.go error = %v", err)
+	}
+	rendered := string(renderedBytes)
+	if strings.Contains(rendered, "CalculateTax") {
+		t.Fatalf("expected deleted symbol CalculateTax removed from workspace, got:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "Unrelated") {
+		t.Fatalf("expected sibling symbol Unrelated preserved in workspace, got:\n%s", rendered)
+	}
+}
+
+func TestVerifyNamespace_ZeroTestsCompilesAndCatchesError(t *testing.T) {
+	ctx := context.Background()
+	repoDir := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll error = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "go.mod"), []byte("module example.com/notests\n\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatalf("write go.mod error = %v", err)
+	}
+	src := "package notests\n\nfunc Helper() int {\n\treturn 1\n}\n"
+	if err := os.WriteFile(filepath.Join(repoDir, "helper.go"), []byte(src), 0o644); err != nil {
+		t.Fatalf("write helper.go error = %v", err)
+	}
+
+	dbDir := t.TempDir()
+	st, err := store.OpenSQLite(ctx, filepath.Join(dbDir, "svcs.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite error = %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	syms, err := graph.IndexFile(ctx, st, "helper.go", []byte(src))
+	if err != nil || len(syms) == 0 {
+		t.Fatalf("IndexFile error = %v", err)
+	}
+	mgr, err := namespace.OpenManager(ctx, filepath.Join(dbDir, "ns.db"), st)
+	if err != nil {
+		t.Fatalf("OpenManager error = %v", err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	if _, err := mgr.Fork(ctx, "intent-compile-err", "cs_0"); err != nil {
+		t.Fatalf("Fork error = %v", err)
+	}
+	if _, err := mgr.PatchSymbol(ctx, "intent-compile-err", syms[0].ID, "func Helper() int {\n\treturn UndefinedSymbol()\n}"); err != nil {
+		t.Fatalf("PatchSymbol error = %v", err)
+	}
+
+	proof, err := sandbox.VerifyNamespace(ctx, mgr, "intent-compile-err", sandbox.VerifyOptions{
+		SourceDir:   repoDir,
+		TempBaseDir: t.TempDir(),
+	})
+	if !errors.Is(err, sandbox.ErrVerificationFailed) {
+		t.Fatalf("expected ErrVerificationFailed for compile error with 0 tests, got err=%v proof=%+v", err, proof)
+	}
+	if proof.ExitCode == 0 {
+		t.Fatalf("expected non-zero exit code for compile failure, got %+v", proof)
+	}
+}

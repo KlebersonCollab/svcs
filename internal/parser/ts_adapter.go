@@ -34,6 +34,13 @@ func parseTS(ctx context.Context, filePath string, src []byte, isTSX bool) (Pars
 
 func extractTSNode(node *sitter.Node, filePath string, src []byte, res *ParseResult) {
 	switch node.Type() {
+	case "import_statement":
+		if srcNode := node.ChildByFieldName("source"); srcNode != nil {
+			imp := strings.Trim(srcNode.Content(src), "\"'`")
+			if imp != "" {
+				res.Imports = append(res.Imports, imp)
+			}
+		}
 	case "export_statement":
 		for i := 0; i < int(node.ChildCount()); i++ {
 			extractTSNode(node.Child(i), filePath, src, res)
@@ -77,6 +84,7 @@ func extractTSLexicalFuncs(node *sitter.Node, filePath string, src []byte, res *
 func extractTSClass(node *sitter.Node, filePath string, src []byte, res *ParseResult) {
 	cls := extractTSNamedDecl(node, filePath, src, "class", "class ")
 	res.Symbols = append(res.Symbols, cls)
+	extractTSImplements(node, src, cls.Name, &res.Edges)
 
 	bodyNode := node.ChildByFieldName("body")
 	if bodyNode == nil {
@@ -136,6 +144,34 @@ func tsNodeName(node *sitter.Node, src []byte) string {
 		return ""
 	}
 	return nameNode.Content(src)
+}
+
+func extractTSImplements(classNode *sitter.Node, src []byte, className string, out *[]RawEdge) {
+	for i := 0; i < int(classNode.ChildCount()); i++ {
+		child := classNode.Child(i)
+		if child.Type() != "class_heritage" {
+			continue
+		}
+		for j := 0; j < int(child.ChildCount()); j++ {
+			clause := child.Child(j)
+			if clause.Type() != "implements_clause" && clause.Type() != "extends_clause" {
+				continue
+			}
+			for k := 0; k < int(clause.NamedChildCount()); k++ {
+				target := strings.TrimSpace(clause.NamedChild(k).Content(src))
+				if idx := strings.IndexByte(target, '<'); idx >= 0 {
+					target = strings.TrimSpace(target[:idx])
+				}
+				if target != "" && target != className {
+					*out = append(*out, RawEdge{
+						FromName: className,
+						ToName:   target,
+						Kind:     store.EdgeImplements,
+					})
+				}
+			}
+		}
+	}
 }
 
 func tsCalleeName(callNode *sitter.Node, src []byte) string {

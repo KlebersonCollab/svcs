@@ -39,6 +39,11 @@
 - [x] Missing CLI subcommands (`status`, `query`, `verify`) and Git commit history backfill for `history_why` (`feat-31`, `feat-32`).
 - [x] Embedded `svcs-hook.js` template sync and SDD documentation alignment (`feat-33`).
 
+## Milestone M8: AI-Core Evolution (`feat-35`–`feat-38`)
+- [x] Phase A (`feat-35`): `symbol_add` MCP tool, tombstone-aware sandbox materialization + hardlinks, compile-first 0-test verification, strict `overlay_hash` proof binding, indexed `changeset_symbols`.
+- [x] Phase B (`feat-36`): Token-budgeted `graph_query`, `graph_search` (FTS5), `impact_analyze`, and Programmatic Tool Calling (`svcs_exec`).
+- [x] Phase C (`feat-37`): `merge_apply`, base-drift + `namespace_rebase`, `symbol_revert`, and advisory symbol leases.
+- [x] Phase D (`feat-38`): Executable architectural invariants (`.svcs/invariants.json`), `implements`/`imports` edges, and containerized sandbox.
+
 ## Future (v0.2+)
-- Containerized verification sandboxes (Docker/Podman).
 - Remote SVCS object sync & team shared graph cache.

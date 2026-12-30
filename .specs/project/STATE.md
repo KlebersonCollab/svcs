@@ -1,11 +1,11 @@
 # Project State & Context
 
 ## 🏁 Session Status
-- **Current Task**: Completed **`feat-34-fix-windows-ci-and-codespell`** (fixed Windows CI Python plugin cold-start timeouts and Codespell false positives).
-- **Progress**: `feat-00`–`feat-34` (`feat-13` Zig superseded) complete. `.\scripts\svcs-dev.ps1 -Task test` (13/13 Go packages), Node tests (13/13: `svcs-hook.test.js`, `run-sdd-review.test.js`, `ci-workflow.test.js`), and Python SDK (3/3) pass.
+- **Current Task**: Completed **`feat-38-invariants-smart-edges-and-container-sandbox`** (Phase D: executable `.svcs/invariants.json` rules, import-boosted + `implements` edges, and `--network=none` Docker/Podman container sandbox backend).
+- **Progress**: `feat-00`–`feat-38` (`feat-13` Zig superseded) complete — **Milestone M8 (AI-Core Evolution) 100% complete**. `.\scripts\svcs-dev.ps1 -Task test` (14/14 Go packages), Node tests (13/13), and Python SDK (3/3) pass.
 - **Next Steps**:
-  1. Plan v0.2 milestones: containerized verification sandbox (Docker/Podman).
-  2. Plan v0.2+ milestones: distributed remote SVCS graph sync & shared team cache.
+  1. Commit Milestone M8 (`feat-35`–`feat-38`) and run `.\.svcs\bin\svcs.exe sync`.
+  2. Plan v0.2+ distributed remote SVCS graph sync & shared team cache.
 
 ## 💡 Decisions Log
 - **2026-12-29 - Core Language & Storage (ADR-0001)**: Selected Go + `go-tree-sitter` + SQLite (WAL) over Rust or Node.js for fast iteration, single-binary distribution, and reliable local ACID content-addressed storage.

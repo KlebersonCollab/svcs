@@ -22,6 +22,8 @@ func parseGo(ctx context.Context, filePath string, src []byte) (ParseResult, err
 	for i := 0; i < int(root.ChildCount()); i++ {
 		node := root.Child(i)
 		switch node.Type() {
+		case "import_declaration":
+			extractGoImports(node, src, &res.Imports)
 		case "function_declaration":
 			sym := extractGoFunc(node, filePath, src, "function")
 			if strings.HasPrefix(sym.Name, "Test") {
@@ -101,6 +103,21 @@ func extractGoType(decl, spec *sitter.Node, filePath string, src []byte) store.S
 		Body:        bodyNode.Content(src),
 		StartLine:   int(bodyNode.StartPoint().Row) + 1,
 		EndLine:     int(bodyNode.EndPoint().Row) + 1,
+	}
+}
+
+func extractGoImports(node *sitter.Node, src []byte, out *[]string) {
+	if node.Type() == "import_spec" {
+		if pathNode := node.ChildByFieldName("path"); pathNode != nil {
+			imp := strings.Trim(pathNode.Content(src), "\"`")
+			if imp != "" {
+				*out = append(*out, imp)
+			}
+		}
+		return
+	}
+	for i := 0; i < int(node.ChildCount()); i++ {
+		extractGoImports(node.Child(i), src, out)
 	}
 }
 

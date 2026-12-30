@@ -26,11 +26,12 @@ type RawEdge struct {
 	Kind     store.EdgeKind
 }
 
-// ParseResult holds all symbols and edges extracted from a source file.
+// ParseResult holds all symbols, edges, and imports extracted from a source file.
 type ParseResult struct {
 	Language string
 	Symbols  []store.Symbol
 	Edges    []RawEdge
+	Imports  []string
 }
 
 // ParseFile parses a supported source file into Symbols and RawEdges using go-tree-sitter.

@@ -107,3 +107,92 @@ func TestResolveHomonymousEdgePrefersSameDirectory(t *testing.T) {
 		t.Fatalf("expected RunBeta in beta/ to resolve Helper to beta/helper.go (%s), got %s", bSyms[0].ID, edges[0].ToID)
 	}
 }
+
+func TestQueryWithOptions_ViewsDirectionAndTokenBudget(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenSQLite(ctx, filepath.Join(t.TempDir(), "svcs.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite error = %v", err)
+	}
+	defer st.Close()
+
+	src := `package app
+
+func Leaf() string {
+	return "leaf-body-content-0123456789"
+}
+
+func Mid() string {
+	return Leaf() + "-mid-body-content-0123456789"
+}
+
+func Entry() string {
+	return Mid() + "-entry-body-content-0123456789"
+}
+`
+	if _, err := graph.IndexFile(ctx, st, "app.go", []byte(src)); err != nil {
+		t.Fatalf("IndexFile error = %v", err)
+	}
+
+	// 1. Skeleton view strips all bodies.
+	skel, err := graph.QueryWithOptions(ctx, st, "Mid", graph.QueryOptions{
+		Depth: 1,
+		View:  "skeleton",
+	})
+	if err != nil {
+		t.Fatalf("QueryWithOptions(skeleton) error = %v", err)
+	}
+	if len(skel.Symbols) != 3 {
+		t.Fatalf("expected 3 symbols in skeleton, got %d", len(skel.Symbols))
+	}
+	for _, s := range skel.Symbols {
+		if s.Body != "" {
+			t.Fatalf("expected empty Body in skeleton view for %s, got %q", s.Name, s.Body)
+		}
+	}
+
+	// 2. Hybrid view keeps root body and strips neighbor bodies.
+	hyb, err := graph.QueryWithOptions(ctx, st, "Mid", graph.QueryOptions{
+		Depth: 1,
+		View:  "hybrid",
+	})
+	if err != nil {
+		t.Fatalf("QueryWithOptions(hybrid) error = %v", err)
+	}
+	for _, s := range hyb.Symbols {
+		if s.Name == "Mid" && s.Body == "" {
+			t.Fatalf("expected root Mid to retain Body in hybrid view")
+		}
+		if s.Name != "Mid" && s.Body != "" {
+			t.Fatalf("expected neighbor %s to have empty Body in hybrid view", s.Name)
+		}
+	}
+
+	// 3. Outgoing direction from Mid only reaches Leaf, not Entry.
+	outSub, err := graph.QueryWithOptions(ctx, st, "Mid", graph.QueryOptions{
+		Depth:     1,
+		Direction: "outgoing",
+		View:      "skeleton",
+	})
+	if err != nil {
+		t.Fatalf("QueryWithOptions(outgoing) error = %v", err)
+	}
+	for _, s := range outSub.Symbols {
+		if s.Name == "Entry" {
+			t.Fatalf("outgoing query from Mid should not include caller Entry")
+		}
+	}
+
+	// 4. Tight MaxTokens truncates neighbors and sets metadata.
+	budgetSub, err := graph.QueryWithOptions(ctx, st, "Mid", graph.QueryOptions{
+		Depth:     1,
+		View:      "full",
+		MaxTokens: 35,
+	})
+	if err != nil {
+		t.Fatalf("QueryWithOptions(MaxTokens) error = %v", err)
+	}
+	if !budgetSub.Truncated || budgetSub.OmittedSymbols == 0 {
+		t.Fatalf("expected Truncated=true and OmittedSymbols>0, got %+v", budgetSub)
+	}
+}

@@ -19,6 +19,7 @@ var (
 	ErrEmptySemanticDiff        = errors.New("empty semantic diff")
 	ErrMissingVerificationProof = errors.New("missing verification proof")
 	ErrVerificationFailed       = errors.New("verification proof failed")
+	ErrBaseDrift                = errors.New("base drift detected")
 )
 
 // SymbolDiff captures the structural AST/signature delta for a single Symbol.
@@ -44,11 +45,13 @@ type SemanticDiff struct {
 
 // ChangeSetOptions configures 3-block ChangeSet construction and validation.
 type ChangeSetOptions struct {
-	ParentID          string
-	Intent            string
-	VerificationProof string
-	AllowUnverified   bool
-	CreatedAt         string
+	ParentID           string
+	Intent             string
+	VerificationProof  string
+	AllowUnverified    bool
+	RequireOverlayHash bool
+	CheckBaseDrift     bool
+	CreatedAt          string
 }
 
 // ComputeSemanticDiff compares overlay symbols in intentID against the base store.
@@ -164,7 +167,11 @@ func BuildChangeSet(ctx context.Context, mgr *namespace.Manager, intentID string
 		}
 		proof = `{"exit_code":0,"unverified":true}`
 	} else if !opts.AllowUnverified {
-		if err := validateVerificationProof(proof); err != nil {
+		expectedOverlayHash, err := mgr.ComputeOverlayHash(ctx, intentID)
+		if err != nil {
+			return store.ChangeSet{}, err
+		}
+		if err := validateVerificationProof(proof, expectedOverlayHash, opts.RequireOverlayHash); err != nil {
 			return store.ChangeSet{}, err
 		}
 	}
@@ -194,6 +201,16 @@ func BuildChangeSet(ctx context.Context, mgr *namespace.Manager, intentID string
 
 // CommitChangeSet validates, saves the ChangeSet, and applies overlay symbols/edges to the base store.
 func CommitChangeSet(ctx context.Context, mgr *namespace.Manager, intentID string, opts ChangeSetOptions) (store.ChangeSet, error) {
+	if opts.CheckBaseDrift {
+		drifts, err := mgr.DetectBaseDrift(ctx, intentID)
+		if err != nil {
+			return store.ChangeSet{}, err
+		}
+		if len(drifts) > 0 {
+			return store.ChangeSet{}, fmt.Errorf("%w: %d symbol(s) modified in base since fork (run namespace_rebase)", ErrBaseDrift, len(drifts))
+		}
+	}
+
 	cs, err := BuildChangeSet(ctx, mgr, intentID, opts)
 	if err != nil {
 		return store.ChangeSet{}, err
@@ -235,7 +252,15 @@ func CommitChangeSet(ctx context.Context, mgr *namespace.Manager, intentID strin
 				return fmt.Errorf("apply edge %s->%s: %w", edge.FromID, edge.ToID, err)
 			}
 		}
-		return target.SaveChangeSet(ctx, cs)
+		if err := target.SaveChangeSet(ctx, cs); err != nil {
+			return err
+		}
+		for _, sym := range overlaySyms {
+			if err := target.SaveSymbolSnapshot(ctx, cs.ID, sym); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
 	if txRunner, ok := base.(interface {
@@ -255,9 +280,10 @@ func CommitChangeSet(ctx context.Context, mgr *namespace.Manager, intentID strin
 	return cs, nil
 }
 
-func validateVerificationProof(proof string) error {
+func validateVerificationProof(proof, expectedOverlayHash string, requireOverlayHash bool) error {
 	var parsedProof struct {
-		ExitCode *int `json:"exit_code"`
+		ExitCode    *int   `json:"exit_code"`
+		OverlayHash string `json:"overlay_hash"`
 	}
 	if err := json.Unmarshal([]byte(proof), &parsedProof); err == nil {
 		if parsedProof.ExitCode == nil {
@@ -266,7 +292,17 @@ func validateVerificationProof(proof string) error {
 		if *parsedProof.ExitCode != 0 {
 			return fmt.Errorf("%w: exit_code=%d", ErrVerificationFailed, *parsedProof.ExitCode)
 		}
+		if requireOverlayHash && parsedProof.OverlayHash == "" {
+			return fmt.Errorf("%w: missing overlay_hash", ErrVerificationFailed)
+		}
+		if parsedProof.OverlayHash != "" && expectedOverlayHash != "" && parsedProof.OverlayHash != expectedOverlayHash {
+			return fmt.Errorf("%w: overlay_hash mismatch (got %s, want %s)", ErrVerificationFailed, parsedProof.OverlayHash, expectedOverlayHash)
+		}
 		return nil
+	}
+
+	if requireOverlayHash {
+		return fmt.Errorf("%w: JSON proof with overlay_hash required", ErrVerificationFailed)
 	}
 
 	for _, tok := range strings.FieldsFunc(proof, func(r rune) bool {

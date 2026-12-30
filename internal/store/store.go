@@ -63,4 +63,9 @@ type Store interface {
 	DeleteEdgesFrom(ctx context.Context, fromID string) error
 	SaveChangeSet(ctx context.Context, cs ChangeSet) error
 	GetChangeSet(ctx context.Context, id string) (ChangeSet, error)
+	FindChangeSetsBySymbol(ctx context.Context, symbolID, symbolName string) ([]ChangeSet, error)
+	SearchSymbols(ctx context.Context, query string, limit int) ([]Symbol, error)
+	SearchChangeSets(ctx context.Context, query string, limit int) ([]ChangeSet, error)
+	SaveSymbolSnapshot(ctx context.Context, csID string, sym Symbol) error
+	GetSymbolSnapshot(ctx context.Context, csID, symbolID string) (Symbol, error)
 }
