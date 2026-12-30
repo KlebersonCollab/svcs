@@ -29,7 +29,16 @@
 - [x] `svcs sync`: project verified SVCS `ChangeSet`s into clean Git commits with formatted `Semantic Diff` + `Verification Proof` PR/commit bodies.
 - [x] End-to-end multi-agent dogfooding benchmark (parallel agents editing Go + Python repo).
 
+## Milestone M6: Polyglot Adapters, Cockpit UI & Hooks (`feat-06`–`feat-27`) — [x]
+- [x] `.gitignore` support (`feat-06`), SVCS Cockpit UI + Visual AST Graph (`feat-07`, `feat-22`), and 13 Tree-sitter AST adapters (`feat-12`, `feat-14`, `feat-19`, `feat-20`).
+- [x] Full 11-tool MCP lifecycle (`feat-08`, `feat-09`, `feat-17`) and Antigravity `SessionStart` / `PreToolUse` / `Stop` hooks (`feat-10`, `feat-11`, `feat-23`, `feat-27`).
+- [x] Bridge safety, stale-file pruning, and Windows CGO build/test script (`feat-15`, `feat-16`, `feat-18`, `feat-21`, `feat-24`, `feat-25`, `feat-26`).
+
+## Milestone M7: CI, CLI Parity & Git History Backfill (`feat-28`–`feat-33`) — [x]
+- [x] Go `type_declaration` sync fix, Go SDD review support, and GitHub Actions CGO/Node/Python CI (`feat-28`, `feat-29`, `feat-30`).
+- [x] Missing CLI subcommands (`status`, `query`, `verify`) and Git commit history backfill for `history_why` (`feat-31`, `feat-32`).
+- [x] Embedded `svcs-hook.js` template sync and SDD documentation alignment (`feat-33`).
+
 ## Future (v0.2+)
-- Additional Tree-sitter adapters (TypeScript/JS, Rust, Java).
 - Containerized verification sandboxes (Docker/Podman).
 - Remote SVCS object sync & team shared graph cache.
