@@ -139,7 +139,7 @@ func TestStartConfiguredPlugins(t *testing.T) {
 	if !ok || host == nil {
 		t.Fatalf("expected plugin 'echo' to be started, got %v", hosts)
 	}
-	res, err := host.Call(ctx, "ping", nil, 2*time.Second)
+	res, err := host.Call(ctx, "ping", nil, 10*time.Second)
 	if err != nil {
 		t.Fatalf("Call ping: %v", err)
 	}

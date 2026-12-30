@@ -1,8 +1,8 @@
 # Project State & Context
 
 ## 🏁 Session Status
-- **Current Task**: Completed **`feat-31-cli-status-query-verify`**, **`feat-32-git-history-backfill`**, and **`feat-33-sync-hooks-template-and-docs`**.
-- **Progress**: `feat-00`–`feat-33` (`feat-13` Zig superseded) complete. `.\scripts\svcs-dev.ps1 -Task test` (13/13 Go packages), Node tests (13/13: `svcs-hook.test.js`, `run-sdd-review.test.js`, `ci-workflow.test.js`), and Python SDK (3/3) pass.
+- **Current Task**: Completed **`feat-34-fix-windows-ci-and-codespell`** (fixed Windows CI Python plugin cold-start timeouts and Codespell false positives).
+- **Progress**: `feat-00`–`feat-34` (`feat-13` Zig superseded) complete. `.\scripts\svcs-dev.ps1 -Task test` (13/13 Go packages), Node tests (13/13: `svcs-hook.test.js`, `run-sdd-review.test.js`, `ci-workflow.test.js`), and Python SDK (3/3) pass.
 - **Next Steps**:
   1. Plan v0.2 milestones: containerized verification sandbox (Docker/Podman).
   2. Plan v0.2+ milestones: distributed remote SVCS graph sync & shared team cache.

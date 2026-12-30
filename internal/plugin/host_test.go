@@ -56,7 +56,7 @@ plugin.serve_stdio()
 	}
 	defer func() { _ = host.Close() }()
 
-	raw, err := host.Call(ctx, "semantic_lint", map[string]any{"code": "def f(): pass # TODO"}, 2*time.Second)
+	raw, err := host.Call(ctx, "semantic_lint", map[string]any{"code": "def f(): pass # TODO"}, 10*time.Second)
 	if err != nil {
 		t.Fatalf("Call semantic_lint: %v", err)
 	}
@@ -110,7 +110,7 @@ sys.exit(1)
 	}
 	defer func() { _ = host.Close() }()
 
-	_, err = host.Call(ctx, "semantic_lint", map[string]any{}, 2*time.Second)
+	_, err = host.Call(ctx, "semantic_lint", map[string]any{}, 10*time.Second)
 	if !errors.Is(err, ErrPluginCrashed) {
 		t.Fatalf("expected ErrPluginCrashed, got %v", err)
 	}
@@ -151,7 +151,13 @@ for line in sys.stdin:
 	}
 	defer func() { _ = host.Close() }()
 
-	_, err = host.Call(ctx, "hang", nil, 200*time.Millisecond)
+	// Warm up the Python subprocess before testing the tight hang timeout so
+	// cold-start latency on slower Windows CI runners cannot race stderr capture.
+	if _, err := host.Call(ctx, "ping", nil, 10*time.Second); err != nil {
+		t.Fatalf("warmup ping: %v", err)
+	}
+
+	_, err = host.Call(ctx, "hang", nil, 500*time.Millisecond)
 	if !errors.Is(err, ErrPluginTimeout) {
 		t.Fatalf("expected ErrPluginTimeout, got %v", err)
 	}
@@ -159,7 +165,7 @@ for line in sys.stdin:
 		t.Fatalf("expected stderr capture, got err=%v stderr=%q", err, host.Stderr())
 	}
 
-	raw, err := host.Call(ctx, "ping", nil, 2*time.Second)
+	raw, err := host.Call(ctx, "ping", nil, 10*time.Second)
 	if err != nil {
 		t.Fatalf("expected automatic respawn on subsequent Call, got %v", err)
 	}
