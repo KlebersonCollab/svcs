@@ -138,30 +138,30 @@
 <body>
   <div class="container">
     <header>
-      <h1>SVCS — Benchmark de Performance (Com vs Sem MCP)</h1>
-      <p class="subtitle">Medição real em <code>D:\Projetos\svcs</code> (68 arquivos <code>.go</code>, <code>svcs.exe</code> stdio JSON-RPC, <code>go test -count=1</code> com <code>CGO_ENABLED=1 CC="zig cc"</code>) após <code>feat-27</code>.</p>
+      <h1>SVCS — Benchmark de Performance (Milestone M8 AI-Core)</h1>
+      <p class="subtitle">Medição real em <code>D:\Projetos\svcs</code> (81 arquivos <code>.go</code> em <code>internal/</code>, <code>AMD Ryzen 7 5700X3D</code>, <code>go test -bench=BenchmarkAICore -benchmem ./tests/integration</code>) após Milestone M8 (<code>feat-35</code>–<code>feat-39</code>).</p>
     </header>
 
     <div class="summary-grid">
       <div class="card">
-        <div class="num">3.21x</div>
-        <div class="lbl">Velocidade graph_query</div>
-        <div class="sub">6.69 ms (SVCS) vs 21.48 ms (grep+read) em 5 símbolos</div>
+        <div class="num">-86.1%</div>
+        <div class="lbl">Tokens (view="hybrid")</div>
+        <div class="sub">43.860 B (~10.965 tok) vs 315.863 B (~78.965 tok) em arquivos inteiros</div>
       </div>
       <div class="card">
-        <div class="num">-50.4%</div>
-        <div class="lbl">Tokens de Contexto</div>
-        <div class="sub">21.509 est. (SVCS) vs 43.336 est. (arquivos inteiros)</div>
+        <div class="num">-92.1%</div>
+        <div class="lbl">Tokens (view="skeleton")</div>
+        <div class="sub">24.818 B (~6.204 tok) vs 172.685 B (~43.171 tok) no <code>full</code> antigo</div>
       </div>
       <div class="card">
-        <div class="num">2.70x</div>
-        <div class="lbl">Testes Direcionados</div>
-        <div class="sub">8.35 s (<code>./internal/mcp</code>) vs 22.54 s (<code>./...</code>)</div>
+        <div class="num">0.19 ms</div>
+        <div class="lbl">Busca FTS5 (graph_search)</div>
+        <div class="sub">193.594 ns/op (2.7 KB/op) vs 7.12 ms no grep linear em 81 arquivos</div>
       </div>
       <div class="card">
-        <div class="num">0</div>
-        <div class="lbl">Round-Trips de Schema</div>
-        <div class="sub">11 assinaturas injetadas no <code>SessionStart</code> via <code>svcs-hook.js</code></div>
+        <div class="num">1 Call</div>
+        <div class="lbl">PTC (svcs_exec)</div>
+        <div class="sub">0.72 ms/op (<code>717.427 ns/op</code>) para pipeline multi-tool (61 B saída)</div>
       </div>
     </div>
 
@@ -329,6 +329,60 @@
               <td>1 <code>read_file</code> extra por tool (~300 B + turno)</td>
               <td>0 round-trips extras (<code>svcs-hook.js</code> + <code>AGENTS.override.md</code>)</td>
               <td><span class="badge ok">-100% round-trips de schema</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>4. Benchmark Milestone M8 AI-Core (<code>TestAICoreBenchmarkMetrics</code> &amp; <code>BenchmarkAICore_*</code>)</h2>
+      <div class="panel">
+        <table>
+          <thead>
+            <tr>
+              <th>Operação / Modo</th>
+              <th>Resultado Medido</th>
+              <th>Payload / Alocação</th>
+              <th>Comparação</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>read_file</code> bruto (5 subgrafos em 81 arquivos)</td>
+              <td>Baseline</td>
+              <td>315.863 B (~78.965 tokens)</td>
+              <td>—</td>
+            </tr>
+            <tr>
+              <td><code>graph_query(view="full")</code> (legado v0.1)</td>
+              <td>3.20 ms (5 símbolos)</td>
+              <td>172.685 B (~43.171 tokens)</td>
+              <td><span class="badge warn">-45.3% vs raw</span></td>
+            </tr>
+            <tr>
+              <td><code>graph_query(view="hybrid")</code> (M8)</td>
+              <td>347.731 ns/op (0.35 ms)</td>
+              <td>43.860 B (~10.965 tokens)</td>
+              <td><span class="badge ok">-86.1% vs raw / -74.6% vs full</span></td>
+            </tr>
+            <tr>
+              <td><code>graph_query(view="skeleton")</code> (M8)</td>
+              <td>&lt; 0.35 ms</td>
+              <td>24.818 B (~6.204 tokens)</td>
+              <td><span class="badge ok">-92.1% vs raw / -85.6% vs full</span></td>
+            </tr>
+            <tr>
+              <td><code>graph_search</code> FTS5 vs Grep linear (81 arquivos)</td>
+              <td>193.594 ns/op vs 7.12 ms</td>
+              <td>2.712 B/op (48 allocs)</td>
+              <td><span class="badge ok">~36x mais rápido</span></td>
+            </tr>
+            <tr>
+              <td><code>svcs_exec</code> PTC (<code>search + query + impact</code>)</td>
+              <td>717.427 ns/op (0.72 ms)</td>
+              <td>61 B de saída final</td>
+              <td><span class="badge ok">1 round-trip MCP</span></td>
             </tr>
           </tbody>
         </table>

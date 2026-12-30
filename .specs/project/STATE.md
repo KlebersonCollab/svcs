@@ -1,7 +1,7 @@
 # Project State & Context
 
 ## 🏁 Session Status
-- **Current Task**: Completed **`feat-38-invariants-smart-edges-and-container-sandbox`** (Phase D: executable `.svcs/invariants.json` rules, import-boosted + `implements` edges, and `--network=none` Docker/Podman container sandbox backend).
+- **Current Task**: Completed **`feat-39-ai-core-benchmark`** (reproducible Go AI-Core benchmarks + updated `docs/diagnostics/svcs-gap-audit.html`).
 - **Progress**: `feat-00`–`feat-38` (`feat-13` Zig superseded) complete — **Milestone M8 (AI-Core Evolution) 100% complete**. `.\scripts\svcs-dev.ps1 -Task test` (14/14 Go packages), Node tests (13/13), and Python SDK (3/3) pass.
 - **Next Steps**:
   1. Commit Milestone M8 (`feat-35`–`feat-38`) and run `.\.svcs\bin\svcs.exe sync`.
