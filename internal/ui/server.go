@@ -22,6 +22,8 @@ var staticFS embed.FS
 var defaultMCPTools = []string{
 	"graph_query",
 	"namespace_fork",
+	"namespace_list",
+	"namespace_discard",
 	"symbol_patch",
 	"merge_simulate",
 	"history_why",
@@ -211,7 +213,7 @@ func (h *Handler) readAllSymbols(ctx context.Context) []store.Symbol {
 	}
 	defer db.Close()
 
-	rows, err := db.QueryContext(ctx, "SELECT id, name, kind, language, file_path, signature, content_hash, body, start_line, end_line FROM symbols ORDER BY file_path, start_line LIMIT 500")
+	rows, err := db.QueryContext(ctx, "SELECT id, name, kind, language, file_path, signature, content_hash, body, start_line, end_line FROM symbols ORDER BY file_path, start_line LIMIT 5000")
 	if err != nil {
 		return nil
 	}
@@ -234,7 +236,7 @@ func (h *Handler) readAllChangeSets(ctx context.Context) []store.ChangeSet {
 	}
 	defer db.Close()
 
-	rows, err := db.QueryContext(ctx, "SELECT id, parent_id, intent, semantic_diff, verification_proof, created_at FROM changesets ORDER BY rowid DESC LIMIT 200")
+	rows, err := db.QueryContext(ctx, "SELECT id, parent_id, intent, semantic_diff, verification_proof, created_at FROM changesets ORDER BY rowid DESC LIMIT 1000")
 	if err != nil {
 		return nil
 	}

@@ -7,8 +7,18 @@ import (
 	"strings"
 
 	sitter "github.com/smacker/go-tree-sitter"
+	"github.com/smacker/go-tree-sitter/c"
+	"github.com/smacker/go-tree-sitter/cpp"
+	"github.com/smacker/go-tree-sitter/csharp"
 	"github.com/smacker/go-tree-sitter/golang"
+	"github.com/smacker/go-tree-sitter/java"
+	"github.com/smacker/go-tree-sitter/javascript"
+	"github.com/smacker/go-tree-sitter/lua"
+	"github.com/smacker/go-tree-sitter/php"
 	"github.com/smacker/go-tree-sitter/python"
+	"github.com/smacker/go-tree-sitter/ruby"
+	"github.com/smacker/go-tree-sitter/rust"
+	"github.com/smacker/go-tree-sitter/typescript/typescript"
 
 	"github.com/kleber/svcs/internal/store"
 )
@@ -42,9 +52,13 @@ func CheckCallerContract(caller store.Symbol, oldCalleeSig string, newCallee sto
 	}
 
 	expectedParams, hasParams := signatureParamCount(newCallee.Signature, newCallee.Language)
+	if !hasParams {
+		// Non-callable symbol (struct, interface, class, table, etc. without a parameter list).
+		return nil
+	}
 	argCounts := callSiteArgCounts(caller.Body, caller.Language, newCallee.Name)
 
-	if hasParams && len(argCounts) > 0 {
+	if len(argCounts) > 0 {
 		for _, argc := range argCounts {
 			if argc != expectedParams {
 				return &ContractConflict{
@@ -102,6 +116,17 @@ func signatureParamCount(sig, lang string) (int, bool) {
 	}
 
 	parts := splitTopLevelCommas(inner)
+	if lang == "python" && len(parts) > 0 {
+		first := strings.TrimSpace(parts[0])
+		if idx := strings.IndexAny(first, ":="); idx >= 0 {
+			first = strings.TrimSpace(first[:idx])
+		}
+		if first == "self" || first == "cls" {
+			parts = parts[1:]
+		}
+	} else if (lang == "c" || lang == "cpp") && len(parts) == 1 && strings.TrimSpace(parts[0]) == "void" {
+		parts = nil
+	}
 	return len(parts), true
 }
 
@@ -151,17 +176,8 @@ func callSiteArgCounts(callerBody, lang, calleeName string) []int {
 		return nil
 	}
 
-	var sitterLang *sitter.Language
-	src := callerBody
-	switch lang {
-	case "go":
-		sitterLang = golang.GetLanguage()
-		if !strings.HasPrefix(strings.TrimSpace(callerBody), "package ") {
-			src = "package svcs_check\n" + callerBody
-		}
-	case "python":
-		sitterLang = python.GetLanguage()
-	default:
+	sitterLang, src := prepareCallSiteSource(callerBody, lang)
+	if sitterLang == nil {
 		return nil
 	}
 
@@ -173,6 +189,14 @@ func callSiteArgCounts(callerBody, lang, calleeName string) []int {
 	if err != nil || tree == nil {
 		return nil
 	}
+	if (lang == "java" || lang == "csharp") && tree.RootNode().HasError() {
+		wrapped := "class SvcsCheck {\n" + callerBody + "\n}"
+		if wrappedTree, werr := p.ParseCtx(context.Background(), nil, []byte(wrapped)); werr == nil && wrappedTree != nil {
+			tree.Close()
+			tree = wrappedTree
+			src = wrapped
+		}
+	}
 	defer tree.Close()
 
 	var counts []int
@@ -182,14 +206,8 @@ func callSiteArgCounts(callerBody, lang, calleeName string) []int {
 		if n == nil {
 			return
 		}
-		if lang == "go" && n.Type() == "call_expression" {
-			if name, argc, ok := extractGoCall(n, srcBytes); ok && name == calleeName {
-				counts = append(counts, argc)
-			}
-		} else if lang == "python" && n.Type() == "call" {
-			if name, argc, ok := extractPythonCall(n, srcBytes); ok && name == calleeName {
-				counts = append(counts, argc)
-			}
+		if name, argc, ok := extractCallSite(n, lang, srcBytes); ok && name == calleeName {
+			counts = append(counts, argc)
 		}
 		for i := 0; i < int(n.ChildCount()); i++ {
 			walk(n.Child(i))
@@ -199,36 +217,196 @@ func callSiteArgCounts(callerBody, lang, calleeName string) []int {
 	return counts
 }
 
-func extractGoCall(node *sitter.Node, src []byte) (string, int, bool) {
+func prepareCallSiteSource(callerBody, lang string) (*sitter.Language, string) {
+	trimmed := strings.TrimSpace(callerBody)
+	switch lang {
+	case "go":
+		if !strings.HasPrefix(trimmed, "package ") {
+			return golang.GetLanguage(), "package svcs_check\n" + callerBody
+		}
+		return golang.GetLanguage(), callerBody
+	case "python":
+		return python.GetLanguage(), callerBody
+	case "javascript":
+		return javascript.GetLanguage(), callerBody
+	case "typescript":
+		return typescript.GetLanguage(), callerBody
+	case "rust":
+		return rust.GetLanguage(), callerBody
+	case "c":
+		return c.GetLanguage(), callerBody
+	case "cpp":
+		return cpp.GetLanguage(), callerBody
+	case "java":
+		return java.GetLanguage(), callerBody
+	case "csharp":
+		return csharp.GetLanguage(), callerBody
+	case "lua":
+		return lua.GetLanguage(), callerBody
+	case "php":
+		if !strings.HasPrefix(trimmed, "<?") {
+			return php.GetLanguage(), "<?php\n" + callerBody
+		}
+		return php.GetLanguage(), callerBody
+	case "ruby":
+		return ruby.GetLanguage(), callerBody
+	default:
+		return nil, ""
+	}
+}
+
+func extractCallSite(node *sitter.Node, lang string, src []byte) (string, int, bool) {
+	switch lang {
+	case "go", "javascript", "typescript", "rust", "c", "cpp":
+		if node.Type() == "call_expression" {
+			return extractFnAndArgsCall(node, src)
+		}
+	case "python":
+		if node.Type() == "call" {
+			return extractFnAndArgsCall(node, src)
+		}
+	case "java":
+		if node.Type() == "method_invocation" {
+			nameNode := node.ChildByFieldName("name")
+			argsNode := node.ChildByFieldName("arguments")
+			if nameNode != nil && argsNode != nil {
+				return nameNode.Content(src), int(argsNode.NamedChildCount()), true
+			}
+		}
+	case "csharp":
+		if node.Type() == "invocation_expression" {
+			return extractFnAndArgsCall(node, src)
+		}
+	case "lua":
+		if node.Type() == "function_call" {
+			return extractLuaCall(node, src)
+		}
+	case "php":
+		switch node.Type() {
+		case "function_call_expression":
+			fnNode := node.ChildByFieldName("function")
+			argsNode := node.ChildByFieldName("arguments")
+			if fnNode != nil && argsNode != nil {
+				name := fnNode.Content(src)
+				if idx := strings.LastIndexByte(name, '\\'); idx >= 0 {
+					name = name[idx+1:]
+				}
+				return name, int(argsNode.NamedChildCount()), true
+			}
+		case "member_call_expression", "scoped_call_expression":
+			nameNode := node.ChildByFieldName("name")
+			argsNode := node.ChildByFieldName("arguments")
+			if nameNode != nil && argsNode != nil {
+				return nameNode.Content(src), int(argsNode.NamedChildCount()), true
+			}
+		}
+	case "ruby":
+		if node.Type() == "call" {
+			methodNode := node.ChildByFieldName("method")
+			argsNode := node.ChildByFieldName("arguments")
+			if methodNode != nil {
+				argc := 0
+				if argsNode != nil {
+					argc = int(argsNode.NamedChildCount())
+				}
+				return methodNode.Content(src), argc, true
+			}
+		}
+	}
+	return "", 0, false
+}
+
+func extractFnAndArgsCall(node *sitter.Node, src []byte) (string, int, bool) {
 	fnNode := node.ChildByFieldName("function")
 	argsNode := node.ChildByFieldName("arguments")
 	if fnNode == nil || argsNode == nil {
 		return "", 0, false
 	}
+	name := extractCalleeBaseName(fnNode, src)
+	if name == "" {
+		return "", 0, false
+	}
+	return name, int(argsNode.NamedChildCount()), true
+}
+
+func extractCalleeBaseName(fnNode *sitter.Node, src []byte) string {
+	switch fnNode.Type() {
+	case "identifier":
+		return fnNode.Content(src)
+	case "member_expression":
+		if prop := fnNode.ChildByFieldName("property"); prop != nil {
+			return prop.Content(src)
+		}
+	case "field_expression":
+		if field := fnNode.ChildByFieldName("field"); field != nil {
+			return field.Content(src)
+		}
+	case "scoped_identifier", "qualified_identifier", "template_function", "member_access_expression":
+		if nameNode := fnNode.ChildByFieldName("name"); nameNode != nil {
+			return extractCalleeBaseName(nameNode, src)
+		}
+	case "generic_name":
+		if fnNode.ChildCount() > 0 {
+			return extractCalleeBaseName(fnNode.Child(0), src)
+		}
+	}
 	name := fnNode.Content(src)
 	if idx := strings.LastIndexByte(name, '.'); idx >= 0 {
 		name = name[idx+1:]
 	}
-	argc := 0
-	for i := 0; i < int(argsNode.NamedChildCount()); i++ {
-		argc++
+	if idx := strings.LastIndex(name, "::"); idx >= 0 {
+		name = name[idx+2:]
+	}
+	return name
+}
+
+func extractLuaCall(node *sitter.Node, src []byte) (string, int, bool) {
+	var name string
+	if nameNode := node.ChildByFieldName("name"); nameNode != nil {
+		name = extractLuaCalleeName(nameNode, src)
+	}
+	argc := -1
+	if argsNode := node.ChildByFieldName("arguments"); argsNode != nil {
+		argc = int(argsNode.NamedChildCount())
+	}
+	for i := 0; i < int(node.ChildCount()); i++ {
+		child := node.Child(i)
+		switch child.Type() {
+		case "function_arguments", "arguments":
+			if argc < 0 {
+				argc = int(child.NamedChildCount())
+			}
+			if name == "" {
+				continue
+			}
+		case "string", "tableconstructor":
+			if argc < 0 {
+				argc = 1
+			}
+		case "identifier", "dot_index_expression", "method_index_expression":
+			if name == "" {
+				name = extractLuaCalleeName(child, src)
+			}
+		}
+	}
+	if name == "" || argc < 0 {
+		return "", 0, false
 	}
 	return name, argc, true
 }
 
-func extractPythonCall(node *sitter.Node, src []byte) (string, int, bool) {
-	fnNode := node.ChildByFieldName("function")
-	argsNode := node.ChildByFieldName("arguments")
-	if fnNode == nil || argsNode == nil {
-		return "", 0, false
+func extractLuaCalleeName(node *sitter.Node, src []byte) string {
+	switch node.Type() {
+	case "identifier":
+		return node.Content(src)
+	case "dot_index_expression":
+		if f := node.ChildByFieldName("field"); f != nil {
+			return f.Content(src)
+		}
+	case "method_index_expression":
+		if m := node.ChildByFieldName("method"); m != nil {
+			return m.Content(src)
+		}
 	}
-	name := fnNode.Content(src)
-	if idx := strings.LastIndexByte(name, '.'); idx >= 0 {
-		name = name[idx+1:]
-	}
-	argc := 0
-	for i := 0; i < int(argsNode.NamedChildCount()); i++ {
-		argc++
-	}
-	return name, argc, true
+	return ""
 }

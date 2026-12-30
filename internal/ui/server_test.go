@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -128,5 +129,50 @@ func TestCockpitConfigGetPostAndValidation(t *testing.T) {
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/config", nil))
 	if !strings.Contains(rec.Body.String(), `"verification_timeout_seconds":45`) {
 		t.Fatalf("expected persisted timeout 45, got %s", rec.Body.String())
+	}
+}
+
+func TestCockpitGraphSymbolLimitAbove500(t *testing.T) {
+	ctx := context.Background()
+	dataDir := filepath.Join(t.TempDir(), ".svcs")
+
+	st, err := store.OpenSQLite(ctx, filepath.Join(dataDir, "svcs.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite error = %v", err)
+	}
+	defer st.Close()
+
+	const totalSymbols = 550
+	for i := 0; i < totalSymbols; i++ {
+		if _, err := st.UpsertSymbol(ctx, store.Symbol{
+			Name:        fmt.Sprintf("Func%04d", i),
+			Kind:        "function",
+			Language:    "go",
+			FilePath:    fmt.Sprintf("pkg/file_%04d.go", i),
+			Signature:   fmt.Sprintf("func Func%04d()", i),
+			ContentHash: fmt.Sprintf("hash_%04d", i),
+			Body:        fmt.Sprintf("func Func%04d() {}", i),
+			StartLine:   1,
+			EndLine:     1,
+		}); err != nil {
+			t.Fatalf("UpsertSymbol(%d) error = %v", i, err)
+		}
+	}
+
+	handler := ui.NewHandler(dataDir, st, nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/graph", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/graph = %d", rec.Code)
+	}
+
+	var resp struct {
+		Symbols []store.Symbol `json:"symbols"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal /api/graph: %v", err)
+	}
+	if len(resp.Symbols) != totalSymbols {
+		t.Fatalf("expected %d symbols from /api/graph, got %d", totalSymbols, len(resp.Symbols))
 	}
 }

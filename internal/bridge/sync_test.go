@@ -3,6 +3,7 @@ package bridge_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -155,5 +156,162 @@ func TestSyncRemovesDeletedFilesFromGraph(t *testing.T) {
 
 	if syms, err := st2.FindSymbolsByName(ctx, "ObsoleteFn"); err != nil || len(syms) != 0 {
 		t.Fatalf("expected ObsoleteFn to be removed after sync, got %+v (err=%v)", syms, err)
+	}
+}
+
+func TestSyncPreservesInterSymbolCommentsAndTrailingCode(t *testing.T) {
+	ctx := context.Background()
+	dir := initTestGitRepo(t)
+
+	complexFile := `package billing
+
+// HeaderComment stays above FirstFn.
+func FirstFn() int {
+	return 1
+}
+
+// InterSymbolComment explains the mid-file constants.
+const (
+	TaxBase = 100
+)
+
+func SecondFn() int {
+	return 2
+}
+
+// TrailingComment after last symbol.
+var TrailingMarker = "keep-me"
+`
+	writeRepoFile(t, dir, "complex.go", complexFile)
+	runGit(t, dir, "add", "complex.go")
+	runGit(t, dir, "commit", "-m", "add complex.go")
+
+	if _, err := bridge.Init(ctx, dir, bridge.InitOptions{RequireGit: true}); err != nil {
+		t.Fatalf("Init error = %v", err)
+	}
+
+	st, err := store.OpenSQLite(ctx, filepath.Join(dir, ".svcs", "svcs.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	syms, err := st.FindSymbolsByName(ctx, "FirstFn")
+	if err != nil || len(syms) != 1 {
+		_ = st.Close()
+		t.Fatalf("FindSymbolsByName(FirstFn) err=%v len=%d", err, len(syms))
+	}
+	updated := syms[0]
+	updated.Body = "func FirstFn() int {\n\treturn 42\n}"
+	if _, err := st.UpsertSymbol(ctx, updated); err != nil {
+		_ = st.Close()
+		t.Fatalf("UpsertSymbol: %v", err)
+	}
+	if err := st.SaveChangeSet(ctx, store.ChangeSet{
+		ID:                "cs_splice_1",
+		Intent:            "Update FirstFn without clobbering comments or trailing code",
+		SemanticDiff:      "Modified FirstFn",
+		VerificationProof: `{"exit_code":0,"tests":1}`,
+	}); err != nil {
+		_ = st.Close()
+		t.Fatalf("SaveChangeSet: %v", err)
+	}
+	_ = st.Close()
+
+	res, err := bridge.Sync(ctx, dir, bridge.SyncOptions{})
+	if err != nil {
+		t.Fatalf("Sync error = %v", err)
+	}
+	if res.CommittedChangeSets != 1 {
+		t.Fatalf("CommittedChangeSets = %d, want 1", res.CommittedChangeSets)
+	}
+
+	gotBytes, err := os.ReadFile(filepath.Join(dir, "complex.go"))
+	if err != nil {
+		t.Fatalf("ReadFile complex.go: %v", err)
+	}
+	got := string(gotBytes)
+	for _, want := range []string{
+		"return 42",
+		"// HeaderComment stays above FirstFn.",
+		"// InterSymbolComment explains the mid-file constants.",
+		"TaxBase = 100",
+		"func SecondFn() int {",
+		"// TrailingComment after last symbol.",
+		`var TrailingMarker = "keep-me"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("complex.go missing %q after Sync;\ngot:\n%s", want, got)
+		}
+	}
+}
+
+func TestSyncRespectsSvcsignoreOnGitDiff(t *testing.T) {
+	ctx := context.Background()
+	dir := initTestGitRepo(t)
+
+	writeRepoFile(t, dir, ".svcsignore", "generated/\n")
+	runGit(t, dir, "add", ".svcsignore")
+	runGit(t, dir, "commit", "-m", "add svcsignore")
+
+	if _, err := bridge.Init(ctx, dir, bridge.InitOptions{RequireGit: true}); err != nil {
+		t.Fatalf("Init error = %v", err)
+	}
+
+	writeRepoFile(t, dir, "generated/gen.go", "package generated\n\nfunc GeneratedFn() {}\n")
+	runGit(t, dir, "add", "generated/gen.go")
+	runGit(t, dir, "commit", "-m", "add generated file")
+
+	res, err := bridge.Sync(ctx, dir, bridge.SyncOptions{})
+	if err != nil {
+		t.Fatalf("Sync error = %v", err)
+	}
+	if res.ReindexedFiles != 0 {
+		t.Fatalf("ReindexedFiles = %d, want 0 (ignored by .svcsignore)", res.ReindexedFiles)
+	}
+
+	st, err := store.OpenSQLite(ctx, filepath.Join(dir, ".svcs", "svcs.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	defer st.Close()
+
+	if syms, err := st.FindSymbolsByName(ctx, "GeneratedFn"); err != nil || len(syms) != 0 {
+		t.Fatalf("expected GeneratedFn to be ignored during Sync, got %+v (err=%v)", syms, err)
+	}
+}
+
+func TestSyncProofVerificationStrict(t *testing.T) {
+	ctx := context.Background()
+
+	badProofs := []string{
+		"",
+		"exit_code=01",
+		"not_exit_code=0",
+		"exit=0",
+		`{"status":"ok"}`,
+		`{"exit_code":1}`,
+	}
+	for _, proof := range badProofs {
+		dir := initTestGitRepo(t)
+		if _, err := bridge.Init(ctx, dir, bridge.InitOptions{RequireGit: true}); err != nil {
+			t.Fatalf("Init(%q): %v", proof, err)
+		}
+		st, err := store.OpenSQLite(ctx, filepath.Join(dir, ".svcs", "svcs.db"))
+		if err != nil {
+			t.Fatalf("OpenSQLite: %v", err)
+		}
+		if err := st.SaveChangeSet(ctx, store.ChangeSet{
+			ID:                "cs_bad_proof",
+			Intent:            "Attempt unverified sync",
+			SemanticDiff:      "none",
+			VerificationProof: proof,
+		}); err != nil {
+			_ = st.Close()
+			t.Fatalf("SaveChangeSet: %v", err)
+		}
+		_ = st.Close()
+
+		if _, err := bridge.Sync(ctx, dir, bridge.SyncOptions{}); !errors.Is(err, bridge.ErrUnverifiedSync) {
+			t.Fatalf("proof %q: expected ErrUnverifiedSync, got %v", proof, err)
+		}
 	}
 }

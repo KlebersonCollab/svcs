@@ -196,3 +196,138 @@ func TestSimulateContractConflictDetection(t *testing.T) {
 		t.Fatalf("expected Conflict=false when caller matches new signature, got %+v", resOK)
 	}
 }
+
+func TestCheckCallerContractPythonSelfAndNonCallable(t *testing.T) {
+	// Python method with leading `self` should expect 1 arg when called as `svc.compute(10)`.
+	pyCaller := store.Symbol{
+		ID:       "sym_py_caller",
+		Name:     "run",
+		Language: "python",
+		Body:     "def run(svc):\n    return svc.compute(10)\n",
+	}
+	pyCalleeOK := store.Symbol{
+		ID:        "sym_py_callee",
+		Name:      "compute",
+		Language:  "python",
+		Signature: "def compute(self, x: int) -> int:",
+	}
+	if conflict := merge.CheckCallerContract(pyCaller, "def compute(self, x):", pyCalleeOK); conflict != nil {
+		t.Fatalf("expected no conflict for Python self method with matching arg count, got %+v", conflict)
+	}
+
+	// Changing to 2 non-self args must trigger a ContractConflict.
+	pyCalleeBad := store.Symbol{
+		ID:        "sym_py_callee",
+		Name:      "compute",
+		Language:  "python",
+		Signature: "def compute(self, x: int, y: int) -> int:",
+	}
+	if conflict := merge.CheckCallerContract(pyCaller, "def compute(self, x):", pyCalleeBad); conflict == nil {
+		t.Fatalf("expected ContractConflict when Python call passes 1 arg but method expects 2 (excluding self)")
+	}
+
+	// Python classmethod with leading `cls`.
+	pyClsCaller := store.Symbol{
+		ID:       "sym_py_cls_caller",
+		Name:     "make",
+		Language: "python",
+		Body:     "def make():\n    return Factory.build('a', 'b')\n",
+	}
+	pyClsCallee := store.Symbol{
+		ID:        "sym_py_cls_callee",
+		Name:      "build",
+		Language:  "python",
+		Signature: "def build(cls, a: str, b: str):",
+	}
+	if conflict := merge.CheckCallerContract(pyClsCaller, "def build(cls, a, b):", pyClsCallee); conflict != nil {
+		t.Fatalf("expected no conflict for Python cls method, got %+v", conflict)
+	}
+
+	// Non-callable symbol (struct/interface/table without `(` in signature) must not produce spurious conflict.
+	structCaller := store.Symbol{
+		ID:       "sym_go_caller",
+		Name:     "Handle",
+		Language: "go",
+		Body:     "func Handle(u User) string { return u.Name }",
+	}
+	structCallee := store.Symbol{
+		ID:        "sym_go_user",
+		Name:      "User",
+		Kind:      "struct",
+		Language:  "go",
+		Signature: "type User struct { Name string; Age int }",
+	}
+	if conflict := merge.CheckCallerContract(structCaller, "type User struct { Name string }", structCallee); conflict != nil {
+		t.Fatalf("expected nil conflict for non-callable struct signature change, got %+v", conflict)
+	}
+}
+
+func TestCheckCallerContractPolyglotJSTSRust(t *testing.T) {
+	cases := []struct {
+		name         string
+		lang         string
+		callerBody   string
+		oldSig       string
+		newSigOK     string
+		newSigBad    string
+		calleeName   string
+	}{
+		{
+			name:       "javascript",
+			lang:       "javascript",
+			callerBody: "function checkout(id) { return calcTotal(id, 1); }",
+			oldSig:     "function calcTotal(id)",
+			newSigOK:   "function calcTotal(id, qty)",
+			newSigBad:  "function calcTotal(id, qty, discount)",
+			calleeName: "calcTotal",
+		},
+		{
+			name:       "typescript",
+			lang:       "typescript",
+			callerBody: "export function checkout(id: string): number { return calcTotal(id, 2); }",
+			oldSig:     "function calcTotal(id: string): number",
+			newSigOK:   "export function calcTotal(id: string, qty: number): number",
+			newSigBad:  "export function calcTotal(id: string): number",
+			calleeName: "calcTotal",
+		},
+		{
+			name:       "rust",
+			lang:       "rust",
+			callerBody: "fn checkout(id: &str) -> i32 { calc_total(id, 3) }",
+			oldSig:     "fn calc_total(id: &str) -> i32",
+			newSigOK:   "pub fn calc_total(id: &str, qty: i32) -> i32",
+			newSigBad:  "pub fn calc_total(id: &str, qty: i32, tax: i32) -> i32",
+			calleeName: "calc_total",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			caller := store.Symbol{
+				ID:       "sym_caller_" + tc.name,
+				Name:     "checkout",
+				Language: tc.lang,
+				Body:     tc.callerBody,
+			}
+			calleeOK := store.Symbol{
+				ID:        "sym_callee_" + tc.name,
+				Name:      tc.calleeName,
+				Language:  tc.lang,
+				Signature: tc.newSigOK,
+			}
+			if conflict := merge.CheckCallerContract(caller, tc.oldSig, calleeOK); conflict != nil {
+				t.Fatalf("expected nil conflict for matching %s call-site, got %+v", tc.name, conflict)
+			}
+
+			calleeBad := store.Symbol{
+				ID:        "sym_callee_" + tc.name,
+				Name:      tc.calleeName,
+				Language:  tc.lang,
+				Signature: tc.newSigBad,
+			}
+			if conflict := merge.CheckCallerContract(caller, tc.oldSig, calleeBad); conflict == nil {
+				t.Fatalf("expected ContractConflict for mismatched %s call-site", tc.name)
+			}
+		})
+	}
+}

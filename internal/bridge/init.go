@@ -100,7 +100,12 @@ func Init(ctx context.Context, repoDir string, opts InitOptions) (InitResult, er
 	if err := pruneStaleFilesOnInit(ctx, st, dbPath, files); err != nil {
 		return InitResult{}, err
 	}
-	if err := saveBridgeState(repoDir, bridgeState{LastSyncedSHA: headSHA}); err != nil {
+	state, err := loadBridgeState(repoDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return InitResult{}, err
+	}
+	state.LastSyncedSHA = headSHA
+	if err := saveBridgeState(repoDir, state); err != nil {
 		return InitResult{}, err
 	}
 	if !opts.NoHooks {
@@ -127,6 +132,10 @@ func gitOutput(dir string, args ...string) (string, error) {
 }
 
 func gitTrackedFiles(dir string) ([]string, error) {
+	matcher, err := ignore.LoadFromDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("load ignore rules: %w", err)
+	}
 	out, err := gitOutput(dir, "ls-files")
 	if err != nil {
 		return nil, err
@@ -137,8 +146,12 @@ func gitTrackedFiles(dir string) ([]string, error) {
 	var files []string
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
-		if line != "" {
-			files = append(files, line)
+		if line == "" {
+			continue
+		}
+		slashRel := filepath.ToSlash(line)
+		if !matcher.Match(slashRel, false) {
+			files = append(files, slashRel)
 		}
 	}
 	return files, nil
@@ -190,13 +203,21 @@ func ensureGitExclude(repoDir string, excludeHooks bool) error {
 		patterns = append(patterns, ".agents/hooks.json", ".agents/scripts/svcs-hook.js")
 	}
 	content := string(existing)
+	existingLines := make(map[string]struct{})
+	for _, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			existingLines[trimmed] = struct{}{}
+		}
+	}
 	added := false
 	for _, p := range patterns {
-		if !strings.Contains(content, p) {
+		if _, ok := existingLines[p]; !ok {
 			if content != "" && !strings.HasSuffix(content, "\n") {
 				content += "\n"
 			}
 			content += p + "\n"
+			existingLines[p] = struct{}{}
 			added = true
 		}
 	}

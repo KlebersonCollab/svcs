@@ -137,11 +137,8 @@ func BuildChangeSet(ctx context.Context, mgr *namespace.Manager, intentID string
 		}
 		proof = `{"exit_code":0,"unverified":true}`
 	} else if !opts.AllowUnverified {
-		var parsedProof struct {
-			ExitCode *int `json:"exit_code"`
-		}
-		if err := json.Unmarshal([]byte(proof), &parsedProof); err == nil && parsedProof.ExitCode != nil && *parsedProof.ExitCode != 0 {
-			return store.ChangeSet{}, fmt.Errorf("%w: exit_code=%d", ErrVerificationFailed, *parsedProof.ExitCode)
+		if err := validateVerificationProof(proof); err != nil {
+			return store.ChangeSet{}, err
 		}
 	}
 
@@ -202,5 +199,32 @@ func CommitChangeSet(ctx context.Context, mgr *namespace.Manager, intentID strin
 	if err := base.SaveChangeSet(ctx, cs); err != nil {
 		return store.ChangeSet{}, err
 	}
+	if err := mgr.Discard(ctx, intentID); err != nil && !errors.Is(err, namespace.ErrNamespaceNotFound) {
+		return store.ChangeSet{}, fmt.Errorf("discard committed namespace %s: %w", intentID, err)
+	}
 	return cs, nil
+}
+
+func validateVerificationProof(proof string) error {
+	var parsedProof struct {
+		ExitCode *int `json:"exit_code"`
+	}
+	if err := json.Unmarshal([]byte(proof), &parsedProof); err == nil {
+		if parsedProof.ExitCode == nil {
+			return fmt.Errorf("%w: missing exit_code", ErrVerificationFailed)
+		}
+		if *parsedProof.ExitCode != 0 {
+			return fmt.Errorf("%w: exit_code=%d", ErrVerificationFailed, *parsedProof.ExitCode)
+		}
+		return nil
+	}
+
+	for _, tok := range strings.FieldsFunc(proof, func(r rune) bool {
+		return r == ';' || r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	}) {
+		if tok == "exit_code=0" {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: invalid verification proof", ErrVerificationFailed)
 }

@@ -31,10 +31,20 @@ func (m *Manager) PatchSymbol(ctx context.Context, intentID, symbolID, newCode s
 	}
 
 	chosen := parsed.Symbols[0]
+	matched := false
 	for _, s := range parsed.Symbols {
-		if s.Name == existing.Name {
+		if s.Name == existing.Name && s.Kind == existing.Kind {
 			chosen = s
+			matched = true
 			break
+		}
+	}
+	if !matched {
+		for _, s := range parsed.Symbols {
+			if s.Name == existing.Name {
+				chosen = s
+				break
+			}
 		}
 	}
 
@@ -108,15 +118,49 @@ func (m *Manager) AddSymbol(ctx context.Context, intentID, filePath, code string
 }
 
 func parseSymbolSnippet(ctx context.Context, filePath, language, code string) (parser.ParseResult, int, error) {
+	if language == "" {
+		language = languageFromPath(filePath)
+	}
+	trimmed := strings.TrimSpace(code)
 	src := code
 	lineOffset := 0
-	if language == "go" || strings.EqualFold(filepath.Ext(filePath), ".go") {
-		if !strings.HasPrefix(strings.TrimSpace(code), "package ") {
+
+	switch language {
+	case "go":
+		if !strings.HasPrefix(trimmed, "package ") {
 			src = "package svcs_patch\n" + code
 			lineOffset = 1
 		}
+	case "php":
+		if !strings.HasPrefix(trimmed, "<?") {
+			src = "<?php\n" + code
+			lineOffset = 1
+		}
 	}
+
 	parsed, err := parser.ParseFile(ctx, filePath, []byte(src))
+	if err == nil && len(parsed.Symbols) > 0 {
+		return parsed, lineOffset, nil
+	}
+
+	// Java and C# methods cannot be parsed at top-level without an enclosing class.
+	if language == "java" || language == "csharp" {
+		wrapped := "class SvcsPatch {\n" + code + "\n}"
+		if wrappedParsed, wrapErr := parser.ParseFile(ctx, filePath, []byte(wrapped)); wrapErr == nil {
+			filtered := wrappedParsed.Symbols[:0]
+			for _, s := range wrappedParsed.Symbols {
+				if s.Name == "SvcsPatch" && s.Kind == "class" {
+					continue
+				}
+				filtered = append(filtered, s)
+			}
+			if len(filtered) > 0 {
+				wrappedParsed.Symbols = filtered
+				return wrappedParsed, 1, nil
+			}
+		}
+	}
+
 	if err != nil {
 		return parser.ParseResult{}, 0, err
 	}
@@ -129,6 +173,30 @@ func languageFromPath(filePath string) string {
 		return "go"
 	case ".py":
 		return "python"
+	case ".c", ".h":
+		return "c"
+	case ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx":
+		return "cpp"
+	case ".rs":
+		return "rust"
+	case ".js", ".mjs", ".cjs", ".jsx":
+		return "javascript"
+	case ".ts", ".mts", ".cts", ".tsx":
+		return "typescript"
+	case ".lua":
+		return "lua"
+	case ".java":
+		return "java"
+	case ".cs":
+		return "csharp"
+	case ".php":
+		return "php"
+	case ".rb":
+		return "ruby"
+	case ".sql":
+		return "sql"
+	case ".sh", ".bash":
+		return "bash"
 	default:
 		return ""
 	}

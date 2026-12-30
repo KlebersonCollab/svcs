@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SVCS — Diagnóstico Técnico de Lacunas</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --surface: #121933;
+      --surface-2: #192244;
+      --border: #28345e;
+      --text: #e8ecf8;
+      --muted: #9aa7c7;
+      --crit: #ef4444;
+      --crit-bg: rgba(239, 68, 68, 0.14);
+      --high: #f59e0b;
+      --high-bg: rgba(245, 158, 11, 0.14);
+      --med: #38bdf8;
+      --med-bg: rgba(56, 189, 248, 0.14);
+      --low: #94a3b8;
+      --low-bg: rgba(148, 163, 184, 0.14);
+      --accent: #7c3aed;
+      --ok: #10b981;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    .container { max-width: 1180px; margin: 0 auto; padding: 32px 24px 64px; }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 20px;
+      margin-bottom: 24px;
+    }
+    h1 { margin: 0 0 8px; font-size: 28px; font-weight: 700; }
+    .subtitle { color: var(--muted); font-size: 14px; margin: 0; }
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .card .num { font-size: 28px; font-weight: 700; }
+    .card .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .num.crit { color: var(--crit); }
+    .num.high { color: var(--high); }
+    .num.med { color: var(--med); }
+    .num.low { color: var(--low); }
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 24px;
+    }
+    .filter-btn {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .filter-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    section { margin-bottom: 28px; }
+    section h2 {
+      font-size: 18px;
+      margin: 0 0 12px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .gap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 10px;
+    }
+    .gap-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 6px;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      text-transform: uppercase;
+    }
+    .badge.crit { background: var(--crit-bg); color: var(--crit); }
+    .badge.high { background: var(--high-bg); color: var(--high); }
+    .badge.med  { background: var(--med-bg); color: var(--med); }
+    .badge.low  { background: var(--low-bg); color: var(--low); }
+    .gap-title { font-weight: 600; font-size: 15px; }
+    .loc {
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 12px;
+      color: #a5b4fc;
+      background: var(--surface-2);
+      padding: 2px 7px;
+      border-radius: 5px;
+    }
+    .gap p { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); }
+    .gap .fix { margin-top: 6px; font-size: 13px; color: #c7d2fe; }
+    code {
+      font-family: "Cascadia Code", Consolas, monospace;
+      background: var(--surface-2);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 12.5px;
+      color: #e2e8f0;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>SVCS — Diagnóstico Técnico de Lacunas (Auditoria de Código)</h1>
+      <p class="subtitle">Auditoria baseada em inspeção direta do código-fonte (<code>cmd/svcs</code>, <code>internal/mcp</code>, <code>internal/plugin</code>, <code>internal/namespace</code>, <code>internal/merge</code>, <code>internal/sandbox</code>, <code>internal/bridge</code>, <code>internal/graph</code>, <code>internal/store</code>, <code>internal/ui</code>) — Base HEAD: <code>0dc3647</code>.</p>
+    </header>
+
+    <div class="summary-grid">
+      <div class="card"><div class="num" id="totalCount">28</div><div class="lbl">Lacunas Mapeadas</div></div>
+      <div class="card"><div class="num crit" id="critCount">5</div><div class="lbl">Críticas (Quebra Fluxo)</div></div>
+      <div class="card"><div class="num high" id="highCount">10</div><div class="lbl">Altas (Limitações Reais)</div></div>
+      <div class="card"><div class="num med" id="medCount">9</div><div class="lbl">Médias (Edge Cases)</div></div>
+      <div class="card"><div class="num low" id="lowCount">4</div><div class="lbl">Baixas (Polimento)</div></div>
+    </div>
+
+    <div class="filters">
+      <button class="filter-btn active" data-filter="all">Todas</button>
+      <button class="filter-btn" data-filter="crit">Críticas</button>
+      <button class="filter-btn" data-filter="high">Altas</button>
+      <button class="filter-btn" data-filter="med">Médias</button>
+      <button class="filter-btn" data-filter="low">Baixas</button>
+    </div>
+
+    <!-- 1. MCP & Plugins -->
+    <section>
+      <h2>1. MCP Server &amp; Plugin Host (<code>cmd/svcs</code>, <code>internal/mcp</code>, <code>internal/plugin</code>)</h2>
+
+      <div class="gap" data-sev="crit">
+        <div class="gap-head">
+          <span class="badge crit">Crítica</span>
+          <span class="gap-title"><code>history_why</code> não funciona por símbolo em produção (<code>HistoryProvider</code> é <code>nil</code>)</span>
+          <span class="loc">cmd/svcs/main.go:196</span>
+          <span class="loc">internal/mcp/tools.go:258-264</span>
+        </div>
+        <p><code>runServe</code> instancia <code>mcp.NewServerWithOptions(st, mgr, nil, ...)</code> com <code>hist = nil</code>. Quando <code>s.history == nil</code>, <code>history_why</code> cai no fallback <code>s.store.GetChangeSet(ctx, target)</code>, que só busca por <code>changesets.id</code> — qualquer consulta por nome ou ID de símbolo falha com <code>not found</code>.</p>
+        <div class="fix"><strong>Correção:</strong> Implementar um <code>HistoryProvider</code> real sobre <code>graph.Why</code> + <code>store.Store</code> e conectá-lo em <code>runServe</code>.</div>
+      </div>
+
+      <div class="gap" data-sev="high">
+        <div class="gap-head">
+          <span class="badge high">Alta</span>
+          <span class="gap-title"><code>namespace_list</code> e <code>namespace_discard</code> não estão expostos no MCP</span>
+          <span class="loc">internal/namespace/manager.go:160,181</span>
+          <span class="loc">internal/mcp/tools.go:39-135</span>
+        </div>
+        <p>O <code>namespace.Manager</code> já implementa <code>List</code> e <code>Discard</code>, mas o MCP só expõe 7 tools. Agentes não conseguem listar namespaces abertos nem descartar um namespace experimental (o que pode bloquear <code>git commit</code> pelo hook <code>PreToolUse</code>).</p>
+        <div class="fix"><strong>Correção:</strong> Registrar <code>namespace_list</code> e <code>namespace_discard</code> em <code>defaultTools()</code> e <code>callTool()</code>.</div>
+      </div>
+
+      <div class="gap" data-sev="high">
+        <div class="gap-head">
+          <span class="badge high">Alta</span>
+          <span class="gap-title"><code>internal/plugin</code> não está conectado ao binário em produção</span>
+          <span class="loc">internal/plugin/host.go:51</span>
+          <span class="loc">cmd/svcs/main.go</span>
+        </div>
+        <p>O protocolo de plugins Python (JSON-RPC stdio) funciona nos testes unitários, mas nenhum código de produção (<code>main.go</code>, <code>parser</code>, <code>graph</code>, <code>mcp</code>) instancia ou carrega plugins de <code>.svcs/config.json</code>.</p>
+        <div class="fix"><strong>Correção:</strong> Carregar lista de plugins configurados em <code>.svcs/config.json</code> durante <code>svcs serve</code> / <code>graph.IndexFile</code>.</div>
+      </div>
+
+      <div class="gap" data-sev="med">
+        <div class="gap-head">
+          <span class="badge med">Média</span>
+          <span class="gap-title">Timeout em <code>plugin.Host.Call</code> mata o subprocesso sem respawn e não captura <code>stderr</code></span>
+          <span class="loc">internal/plugin/host.go:76,157-163,208</span>
+        </div>
+        <p>Cancelamento/timeout chama <code>h.Close()</code> matando o plugin permanentemente (<code>ErrPluginCrashed</code> nas próximas chamadas), <code>cmd.Stderr</code> não é capturado e o canal <code>lines</code> tem buffer <code>1</code>.</p>
+      </div>
+
+      <div class="gap" data-sev="med">
+        <div class="gap-head">
+          <span class="badge med">Média</span>
+          <span class="gap-title"><code>StreamableHTTPHandler</code>: sessões voláteis sem TTL, sem SSE push e sem batch JSON-RPC</span>
+          <span class="loc">internal/mcp/streamable_http.go:34,80-84,114-145</span>
+          <span class="loc">internal/mcp/server.go:89-97</span>
+        </div>
+        <p>Sessões HTTP ficam apenas em memória sem expiração/TTL; <code>initialize</code> aceita qualquer <code>Mcp-Session-Id</code> enviado pelo cliente; <code>GET /mcp</code> não envia eventos do servidor; e batches JSON-RPC (<code>[...]</code>) retornam erro.</p>
+      </div>
+    </section>
+
+    <!-- 2. Sandbox & Verification -->
+    <section>
+      <h2>2. Sandbox &amp; Verification Proof (<code>internal/sandbox</code>)</h2>
+
+      <div class="gap" data-sev="crit">
+        <div class="gap-head">
+          <span class="badge crit">Crítica</span>
+          <span class="gap-title"><code>VerifyNamespace</code> envia todas as novas linguagens para <code>go test</code></span>
+          <span class="loc">internal/sandbox/runner.go:154-201</span>
+        </div>
+        <p>O runner só checa Python (<code>.py</code>) e manda todo o resto (<code>else</code>) para <code>runGoTests</code> (<code>go test -count=1 -run ...</code>). Projetos em Rust, JS/TS, C/C++, Java, C#, Lua, PHP ou Ruby falham ao rodar <code>namespace_verify</code>.</p>
+        <div class="fix"><strong>Correção:</strong> Despachar runner por linguagem/ecossistema (<code>cargo test</code>, <code>npm test</code>, <code>ctest</code>, <code>mvn test</code>, <code>dotnet test</code>, etc.) ou comando configurável em <code>.svcs/config.json</code>.</div>
+      </div>
+
+      <div class="gap" data-sev="high">
+        <div class="gap-head">
+          <span class="badge high">Alta</span>
+          <span class="gap-title"><code>isTestSymbol</code> ignora <code>sym.Kind == "test"</code></span>
+          <span class="loc">internal/sandbox/runner.go:121-123</span>
+          <span class="loc">internal/parser/rust_adapter.go:53-55</span>
+        </div>
+        <p><code>isTestSymbol</code> só olha prefixo <code>Test</code> ou <code>test_</code> no nome, ignorando testes marcados por atributo/anotação cujo <code>Kind</code> já foi extraído como <code>"test"</code> (ex.: <code>#[test]</code> em Rust ou <code>@Test</code> em Java/C#).</p>
+      </div>
+
+      <div class="gap" data-sev="med">
+        <div class="gap-head">
+          <span class="badge med">Média</span>
+          <span class="gap-title"><code>sanitizedEnv</code> omite variáveis de runtimes não-Go e hardlinks podem mutar origem</span>
+          <span class="loc">internal/sandbox/runner.go:255-266</span>
+          <span class="loc">internal/sandbox/materialize.go:146-153</span>
+        </div>
+        <p><code>sanitizedEnv</code> repassa apenas variáveis de SO/Go/C, omitindo <code>CARGO_HOME</code>, <code>RUSTUP_HOME</code>, <code>PYTHONPATH</code>, <code>VIRTUAL_ENV</code>, <code>JAVA_HOME</code>, <code>DOTNET_ROOT</code>. Além disso, <code>LinkOrCopyFile</code> usa hardlinks (<code>os.Link</code>), então testes que alteram arquivos não-patchados in-place alteram o repo original.</p>
+      </div>
+
+      <div class="gap" data-sev="med">
+        <div class="gap-head">
+          <span class="badge med">Média</span>
+          <span class="gap-title"><code>renderNewFile</code> assume <code>package main</code> para Go e ignora headers de outras linguagens</span>
+          <span class="loc">internal/sandbox/materialize.go:265-267</span>
+        </div>
+        <p>Ao materializar um arquivo novo criado via <code>AddSymbol</code>, apenas <code>.go</code> recebe cabeçalho (hardcoded <code>package main\n\n</code>).</p>
+      </div>
+    </section>
+
+    <!-- 3. Namespace & Merge -->
+    <section>
+      <h2>3. Namespaces, Patching &amp; Merge Semântico (<code>internal/namespace</code>, <code>internal/merge</code>)</h2>
+
+      <div class="gap" data-sev="crit">
+        <div class="gap-head">
+          <span class="badge crit">Crítica</span>
+          <span class="gap-title"><code>AddSymbol</code> e <code>PatchSymbol</code> limitados a Go/Python para novas inclusões e snippets</span>
+          <span class="loc">internal/namespace/patch.go:104-130</span>
+        </div>
+        <p><code>languageFromPath</code> só mapeia <code>.go</code> e <code>.py</code> (retorna <code>""</code> para as 12 novas linguagens). E <code>parseSymbolSnippet</code> só envolve trechos isolados para <code>.go</code> (<code>package svcs_patch\n</code>), falhando em métodos de classe/trait (Java, C#, Rust, PHP) sem contexto.</p>
+        <div class="fix"><strong>Correção:</strong> Unificar detecção de linguagem via <code>parser</code> e adicionar wrappers por linguagem em <code>parseSymbolSnippet</code>.</div>
+      </div>
+
+      <div class="gap" data-sev="high">
+        <div class="gap-head">
+          <span class="badge high">Alta</span>
+          <span class="gap-title"><code>CheckCallerContract</code> só analisa call sites em Go e Python (falsos positivos nas demais)</span>
+          <span class="loc">internal/merge/contract.go:45-70,146-188</span>
+        </div>
+        <p><code>callSiteArgCounts</code> só implementa extração de argumentos para <code>"go"</code> e <code>"python"</code>. Para as outras 12 linguagens (<code>default: return nil</code>), qualquer mudança de assinatura dispara <code>ContractConflict</code> incondicionalmente.</p>
+      </div>
+
+      <div class="gap" data-sev="high">
+        <div class="gap-head">
+          <span class="badge high">Alta</span>
+          <span class="gap-title">Falsos positivos/negativos na checagem de contrato (<code>self</code> em Python, tipos e variádicos)</span>
+          <span class="loc">internal/merge/contract.go:49,73-102,205-220</span>
+        </div>
+        <p><code>signatureParamCount</code> conta <code>self</code>/<code>cls</code> em métodos Python (2 params) enquanto a chamada <code>obj.foo(1)</code> tem 1 arg (falso positivo); só checa aridade (mudar tipo <code>int</code> → <code>string</code> não gera conflito); e parâmetros variádicos/default geram erro de contagem.</p>
+      </div>
+
+      <div class="gap" data-sev="high">
+        <div class="gap-head">
+          <span class="badge high">Alta</span>
+          <span class="gap-title">Divergência de IDs entre overlay e store base + ausência de deleção em namespace</span>
+          <span class="loc">internal/namespace/patch.go:132-135</span>
+          <span class="loc">internal/store/sqlite.go:155-158</span>
+          <span class="loc">internal/namespace/manager.go:24-60</span>
+        </div>
+        <p><code>generateOverlaySymbolID</code> (12 chars hex de <code>FilePath+Kind+Name</code>) difere de <code>store.generateSymbolID</code> (16 chars hex de <code>Language+FilePath+Kind+Name+Signature</code>), impedindo detecção de colisão em <code>merge.Simulate</code> quando ambos criam o mesmo símbolo. Também não há tombstone/deleção de símbolo dentro de um namespace.</p>
+      </div>
+
+      <div class="gap" data-sev="med">
+        <div class="gap-head">
+          <span class="badge med">Média</span>
+          <span class="gap-title"><code>PatchSymbol</code> ignora <code>Kind</code>/<code>Signature</code> ao casar símbolo e renomeações vazam nome antigo</span>
+          <span class="loc">internal/namespace/patch.go:32-38</span>
+          <span class="loc">internal/namespace/manager.go:219-260</span>
+        </div>
+        <p>Em sobrecargas (C++/Java/C#), <code>PatchSymbol</code> pega o primeiro símbolo com mesmo <code>Name</code>. E se um símbolo for renomeado no overlay, <code>FindSymbolsByName(oldName)</code> ainda retorna o símbolo base.</p>
+      </div>
+    </section>
+
+    <!-- 4. Bridge (init / sync) -->
+    <section>
+      <h2>4. Git Compatibility Bridge (<code>internal/bridge/init.go</code>, <code>sync.go</code>)</h2>
+
+      <div class="gap" data-sev="crit">
+        <div class="gap-head">
+          <span class="badge crit">Crítica</span>
+          <span class="gap-title"><code>renderStoreFilesToDisk</code> pode truncar arquivos existentes ao projetar ChangeSets para o Git</span>
+          <span class="loc">internal/bridge/sync.go:200-271</span>
+        </div>
+        <p>Ao materializar um arquivo existente para commit Git, <code>renderStoreFilesToDisk</code> preserva apenas <code>lines[:syms[0].StartLine-1]</code> e escreve os corpos dos símbolos indexados — descartando comentários entre símbolos, blocos <code>var</code>/<code>const</code> no meio do arquivo e código após o último símbolo. Também assume <code>package main</code> em arquivos novos.</p>
+        <div class="fix"><strong>Correção:</strong> Usar patch cirúrgico por intervalo de linhas (<code>StartLine..EndLine</code>) ou o materializador por símbolo em vez de reconstruir o arquivo inteiro.</div>
+      </div>
+
+      <div class="gap" data-sev="crit">
+        <div class="gap-head">
+          <span class="badge crit">Crítica</span>
+          <span class="gap-title"><code>svcs init</code> apaga <code>last_changeset_id</code> de <code>bridge_state.json</code> ao reexecutar</span>
+          <span class="loc">internal/bridge/init.go:100</span>
+          <span class="loc">internal/bridge/sync.go:184-192</span>
+        </div>
+        <p>Reexecutar <code>svcs init</code> sobrescreve <code>bridge_state.json</code> zerando <code>LastChangeSetID</code>. No próximo <code>svcs sync</code>, <code>loadPendingChangeSets</code> não encontra o ID e trata <strong>todos</strong> os ChangeSets históricos como pendentes novamente.</p>
+        <div class="fix"><strong>Correção:</strong> Ler <code>bridge_state.json</code> existente no <code>Init</code> e preservar <code>LastChangeSetID</code>.</div>
+      </div>
+
+      <div class="gap" data-sev="high">
+        <div class="gap-head">
+          <span class="badge high">Alta</span>
+          <span class="gap-title"><code>.svcsignore</code> é ignorado em repositórios Git</span>
+          <span class="loc">internal/bridge/init.go:62,70,126-145</span>
+          <span class="loc">internal/bridge/sync.go:84,137-153</span>
+        </div>
+        <p>Em repositórios Git, <code>Init</code> usa <code>git ls-files</code> e <code>Sync</code> usa <code>git diff --name-only</code> sem passar pelo matcher de <code>internal/ignore</code> (<code>.svcsignore</code> só é aplicado no modo não-Git).</p>
+      </div>
+
+      <div class="gap" data-sev="med">
+        <div class="gap-head">
+          <span class="badge med">Média</span>
+          <span class="gap-title"><code>isProofVerified</code> é permissivo demais e <code>BuildChangeSet</code> aceita strings arbitrárias</span>
+          <span class="loc">internal/bridge/sync.go:195-200</span>
+          <span class="loc">internal/graph/changeset.go:138-145</span>
+        </div>
+        <p><code>isProofVerified</code> apenas checa substring <code>"exit_code=0"</code> / <code>"exit=0"</code>; e <code>BuildChangeSet</code> aceita texto não-JSON ou JSON sem campo <code>exit_code</code> mesmo com <code>AllowUnverified == false</code>.</p>
+      </div>
+
+      <div class="gap" data-sev="low">
+        <div class="gap-head">
+          <span class="badge low">Baixa</span>
+          <span class="gap-title"><code>ensureGitExclude</code> usa match de substring (ex.: <code># .svcs/</code> bloqueia inserção)</span>
+          <span class="loc">internal/bridge/init.go:187</span>
+        </div>
+        <p>Comentários contendo <code>.svcs/</code> em <code>.git/info/exclude</code> impedem a adição da regra real.</p>
+      </div>
+    </section>
+
+    <!-- 5. Graph, Store, UI & CLI -->
+    <section>
+      <h2>5. Graph, Store, Cockpit UI &amp; CLI (<code>internal/graph</code>, <code>internal/store</code>, <code>internal/ui</code>, <code>cmd/svcs</code>)</h2>
+
+      <div class="gap" data-sev="high">
+        <div class="gap-head">
+          <span class="badge high">Alta</span>
+          <span class="gap-title"><code>.svcs/config.json</code> da Cockpit UI não é lido por nenhum comando ou runner</span>
+          <span class="loc">internal/ui/server.go:32-47,147-180</span>
+          <span class="loc">cmd/svcs/main.go:98,164</span>
+        </div>
+        <p>O usuário pode editar <code>go_test_cmd</code>, <code>python_test_cmd</code>, <code>verification_timeout_seconds</code> e <code>mcp_http_addr</code> na UI (<code>POST /api/config</code>), mas nem <code>svcs serve</code>, nem <code>svcs ui</code>, nem <code>sandbox.VerifyNamespace</code> leem esse arquivo.</p>
+      </div>
+
+      <div class="gap" data-sev="high">
+        <div class="gap-head">
+          <span class="badge high">Alta</span>
+          <span class="gap-title"><code>CommitChangeSet</code> não é transacional e não fecha/descarta o namespace commitado</span>
+          <span class="loc">internal/graph/changeset.go:167-206</span>
+        </div>
+        <p>A gravação de símbolos, arestas e <code>SaveChangeSet</code> ocorre sem transação única no SQLite, e o namespace permanece listado como aberto após <code>namespace_commit</code> (o que faz o hook <code>PreToolUse</code> continuar bloqueando <code>git commit</code>).</p>
+      </div>
+
+      <div class="gap" data-sev="med">
+        <div class="gap-head">
+          <span class="badge med">Média</span>
+          <span class="gap-title">Estabilidade de <code>Symbol ID</code> quebra em "mover + editar" e resolução de arestas pega <code>matches[0]</code></span>
+          <span class="loc">internal/store/sqlite.go:129-153</span>
+          <span class="loc">internal/graph/query.go:43,67-74</span>
+        </div>
+        <p>Mover um arquivo e editar a função no mesmo commit gera novo <code>Symbol ID</code> (perdendo histórico). Além disso, se 2 símbolos em arquivos diferentes tiverem o mesmo nome, arestas <code>calls</code> escolhem arbitrariamente <code>matches[0].ID</code>.</p>
+      </div>
+
+      <div class="gap" data-sev="low">
+        <div class="gap-head">
+          <span class="badge low">Baixa</span>
+          <span class="gap-title">Limites fixos na Cockpit UI (<code>LIMIT 500</code> / <code>200</code>), erros ignorados em <code>runUI</code> e exit code inconsistente</span>
+          <span class="loc">internal/ui/server.go:50,211,233</span>
+          <span class="loc">cmd/svcs/main.go:101-118</span>
+        </div>
+        <p>Nosso próprio repo já tem <code>516</code> símbolos (acima do <code>LIMIT 500</code> da aba Graph da UI); <code>runUI</code> ignora erros ao abrir DBs (<code>st, _</code>) e retorna <code>0</code> em <code>--help</code> enquanto outros subcomandos retornam <code>2</code>.</p>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const buttons = document.querySelectorAll('.filter-btn');
+    const gaps = document.querySelectorAll('.gap');
+    buttons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        buttons.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const f = btn.dataset.filter;
+        gaps.forEach(g => {
+          g.style.display = (f === 'all' || g.dataset.sev === f) ? 'block' : 'none';
+        });
+      });
+    });
+    const counts = { crit: 0, high: 0, med: 0, low: 0 };
+    gaps.forEach(g => { counts[g.dataset.sev] = (counts[g.dataset.sev] || 0) + 1; });
+    document.getElementById('totalCount').textContent = gaps.length;
+    document.getElementById('critCount').textContent = counts.crit;
+    document.getElementById('highCount').textContent = counts.high;
+    document.getElementById('medCount').textContent = counts.med;
+    document.getElementById('lowCount').textContent = counts.low;
+  </script>
+</body>
+</html>

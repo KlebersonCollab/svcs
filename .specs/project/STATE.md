@@ -1,8 +1,8 @@
 # Project State & Context
 
 ## 🏁 Session Status
-- **Current Task**: Completed **`feat-16-init-prune-stale-files`** (`svcs init` prunes stale `file_path` entries from `.svcs/svcs.db` on re-run) — `77/77` tasks complete across `feat-01`–`feat-16` (`feat-13` Zig superseded).
-- **Progress**: 77/77 tasks complete (100%). All 13 Go packages, Python Plugin SDK tests, `svcs-hook.test.js` (6/6), `.svcs/bin/svcs.exe` build, and `verify-sdd-integrity.js` pass.
+- **Current Task**: Completed **Remediation Phases 1–4** (`feat-17` MCP History/Namespace Lifecycle, `feat-18` Bridge Sync/Init Safety, `feat-19` Polyglot Namespaces/Contracts, `feat-20` Polyglot Sandbox/Config/UI).
+- **Progress**: All 20 features (`feat-00`–`feat-20`, with `feat-13` Zig superseded) complete. Full Go suite (13/13 packages), Node hook tests (6/6), Python SDK tests (3/3), `.svcs/bin/svcs.exe` build, and SDD integrity pass.
 - **Next Steps**:
   1. Create initial Git commit (`git add` + `git commit`) when ready.
   2. Run `svcs init` and `svcs serve` to dogfood SVCS on its own repository.

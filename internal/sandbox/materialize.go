@@ -145,15 +145,10 @@ func MaterializeWorkspace(ctx context.Context, mgr *namespace.Manager, intentID 
 	return ws, nil
 }
 
-// LinkOrCopyFile hardlinks src to dst, falling back to a file copy if linking fails or forceCopy is true.
-func LinkOrCopyFile(src, dst string, forceCopy bool) error {
+// LinkOrCopyFile safely copies src to dst so sandbox execution never mutates SourceDir via shared inodes.
+func LinkOrCopyFile(src, dst string, _ bool) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return fmt.Errorf("create parent dir for %s: %w", dst, err)
-	}
-	if !forceCopy {
-		if err := os.Link(src, dst); err == nil {
-			return nil
-		}
 	}
 	return copyFile(src, dst)
 }
@@ -263,7 +258,10 @@ func renderNewFile(dstPath, relSlash string, syms []store.Symbol) error {
 
 	var b strings.Builder
 	if strings.EqualFold(filepath.Ext(relSlash), ".go") {
-		b.WriteString("package main\n\n")
+		if len(syms) == 0 || !strings.HasPrefix(strings.TrimSpace(syms[0].Body), "package ") {
+			pkgName := detectGoPackageName(filepath.Dir(dstPath))
+			b.WriteString("package " + pkgName + "\n\n")
+		}
 	}
 	for i, s := range syms {
 		if i > 0 {
@@ -277,4 +275,50 @@ func renderNewFile(dstPath, relSlash string, syms []store.Symbol) error {
 		return fmt.Errorf("create parent dir for %s: %w", dstPath, err)
 	}
 	return os.WriteFile(dstPath, []byte(b.String()), 0o644)
+}
+
+func detectGoPackageName(dir string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "main"
+	}
+
+	var fallbackPkg string
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".go") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		pkg := parsePackageClause(string(raw))
+		if pkg == "" {
+			continue
+		}
+		if !strings.HasSuffix(entry.Name(), "_test.go") && !strings.HasSuffix(pkg, "_test") {
+			return pkg
+		}
+		if fallbackPkg == "" {
+			fallbackPkg = strings.TrimSuffix(pkg, "_test")
+		}
+	}
+	if fallbackPkg != "" {
+		return fallbackPkg
+	}
+	return "main"
+}
+
+func parsePackageClause(src string) string {
+	for _, line := range strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "//") {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) >= 2 && fields[0] == "package" {
+			return strings.TrimSuffix(fields[1], ";")
+		}
+	}
+	return ""
 }

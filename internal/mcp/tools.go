@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/kleber/svcs/internal/graph"
@@ -109,6 +110,25 @@ func defaultTools() []ToolDefinition {
 					"intent_id":       map[string]any{"type": "string"},
 					"source_dir":      map[string]any{"type": "string"},
 					"timeout_seconds": map[string]any{"type": "integer", "default": 30},
+				},
+				"required": []string{"intent_id"},
+			},
+		},
+		{
+			Name:        "namespace_list",
+			Description: "List all active Copy-on-Write Intent Namespaces.",
+			InputSchema: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+			},
+		},
+		{
+			Name:        "namespace_discard",
+			Description: "Discard an Intent Namespace and all of its uncommitted overlay changes.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"intent_id": map[string]any{"type": "string", "description": "Intent Namespace ID to discard"},
 				},
 				"required": []string{"intent_id"},
 			},
@@ -251,13 +271,17 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 				return toolErrorResult(err), nil
 			}
 		} else if s.store != nil {
-			cs, err := s.store.GetChangeSet(ctx, target)
+			provider := NewGraphHistoryProvider(s.store, filepath.Join(s.repoDir, ".svcs", "svcs.db"))
+			var err error
+			history, err = provider.Why(ctx, target)
 			if err != nil {
 				return toolErrorResult(err), nil
 			}
-			history = []store.ChangeSet{cs}
 		} else {
 			return toolErrorResult(errors.New("history provider not configured")), nil
+		}
+		if history == nil {
+			history = []store.ChangeSet{}
 		}
 		return toolJSONResult(history)
 
@@ -295,6 +319,40 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			return toolErrorResult(err), nil
 		}
 		return toolJSONResult(proof)
+
+	case "namespace_list":
+		if s.namespaces == nil {
+			return toolErrorResult(errors.New("namespace manager not configured")), nil
+		}
+		list, err := s.namespaces.List(ctx)
+		if err != nil {
+			return toolErrorResult(err), nil
+		}
+		if list == nil {
+			list = []namespace.Namespace{}
+		}
+		return toolJSONResult(list)
+
+	case "namespace_discard":
+		if s.namespaces == nil {
+			return toolErrorResult(errors.New("namespace manager not configured")), nil
+		}
+		var args struct {
+			IntentID string `json:"intent_id"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if args.IntentID == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required field: intent_id"}
+		}
+		if err := s.namespaces.Discard(ctx, args.IntentID); err != nil {
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(map[string]any{
+			"intent_id": args.IntentID,
+			"discarded": true,
+		})
 
 	case "namespace_commit":
 		if s.namespaces == nil {

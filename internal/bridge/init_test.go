@@ -2,6 +2,7 @@ package bridge_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -167,5 +168,111 @@ func TestInitPrunesStaleFilesFromExistingDB(t *testing.T) {
 
 	if syms, err := st.FindSymbolsByName(ctx, "OldFn"); err != nil || len(syms) != 0 {
 		t.Fatalf("expected OldFn to be pruned on re-init, got %+v (err=%v)", syms, err)
+	}
+}
+
+func TestInitPreservesLastChangeSetIDOnReinit(t *testing.T) {
+	ctx := context.Background()
+	dir := initTestGitRepo(t)
+
+	if _, err := bridge.Init(ctx, dir, bridge.InitOptions{RequireGit: true}); err != nil {
+		t.Fatalf("first Init error = %v", err)
+	}
+
+	statePath := filepath.Join(dir, ".svcs", "bridge_state.json")
+	stateBytes, err := json.MarshalIndent(map[string]string{
+		"last_synced_sha":   "oldsha",
+		"last_changeset_id": "cs_keep_me",
+	}, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal state: %v", err)
+	}
+	if err := os.WriteFile(statePath, stateBytes, 0o644); err != nil {
+		t.Fatalf("write bridge_state.json: %v", err)
+	}
+
+	res, err := bridge.Init(ctx, dir, bridge.InitOptions{RequireGit: true})
+	if err != nil {
+		t.Fatalf("second Init error = %v", err)
+	}
+
+	updatedBytes, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("read bridge_state.json: %v", err)
+	}
+	var got struct {
+		LastSyncedSHA   string `json:"last_synced_sha"`
+		LastChangeSetID string `json:"last_changeset_id"`
+	}
+	if err := json.Unmarshal(updatedBytes, &got); err != nil {
+		t.Fatalf("unmarshal bridge_state.json: %v", err)
+	}
+	if got.LastChangeSetID != "cs_keep_me" {
+		t.Fatalf("LastChangeSetID = %q, want %q", got.LastChangeSetID, "cs_keep_me")
+	}
+	if got.LastSyncedSHA != res.HeadSHA {
+		t.Fatalf("LastSyncedSHA = %q, want %q", got.LastSyncedSHA, res.HeadSHA)
+	}
+}
+
+func TestInitGitModeRespectsSvcsignore(t *testing.T) {
+	ctx := context.Background()
+	dir := initTestGitRepo(t)
+
+	writeRepoFile(t, dir, ".svcsignore", "ignored_dir/\n")
+	writeRepoFile(t, dir, "ignored_dir/secret.go", "package ignored\n\nfunc SecretIgnoredFn() {}\n")
+	runGit(t, dir, "add", ".svcsignore", "ignored_dir/secret.go")
+	runGit(t, dir, "commit", "-m", "add svcsignore and tracked ignored file")
+
+	res, err := bridge.Init(ctx, dir, bridge.InitOptions{RequireGit: true})
+	if err != nil {
+		t.Fatalf("Init error = %v", err)
+	}
+	if res.IndexedFiles != 2 {
+		t.Fatalf("IndexedFiles = %d, want 2 (billing.go and test_billing.py)", res.IndexedFiles)
+	}
+
+	st, err := store.OpenSQLite(ctx, filepath.Join(dir, ".svcs", "svcs.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite error = %v", err)
+	}
+	defer st.Close()
+
+	if syms, err := st.FindSymbolsByName(ctx, "SecretIgnoredFn"); err != nil || len(syms) != 0 {
+		t.Fatalf("expected SecretIgnoredFn to be ignored in Git mode, got %+v (err=%v)", syms, err)
+	}
+}
+
+func TestInitExcludeChecksExactLines(t *testing.T) {
+	ctx := context.Background()
+	dir := initTestGitRepo(t)
+
+	excludePath := filepath.Join(dir, ".git", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(excludePath), 0o755); err != nil {
+		t.Fatalf("mkdir .git/info: %v", err)
+	}
+	// Comment contains ".svcs/" as a substring, which must NOT satisfy the exclude check.
+	if err := os.WriteFile(excludePath, []byte("# .svcs/ is commented out\n"), 0o644); err != nil {
+		t.Fatalf("write exclude: %v", err)
+	}
+
+	if _, err := bridge.Init(ctx, dir, bridge.InitOptions{RequireGit: true}); err != nil {
+		t.Fatalf("Init error = %v", err)
+	}
+
+	data, err := os.ReadFile(excludePath)
+	if err != nil {
+		t.Fatalf("read exclude: %v", err)
+	}
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	foundExact := false
+	for _, line := range lines {
+		if strings.TrimSpace(line) == ".svcs/" {
+			foundExact = true
+			break
+		}
+	}
+	if !foundExact {
+		t.Fatalf("expected exact line .svcs/ in .git/info/exclude, got:\n%s", string(data))
 	}
 }

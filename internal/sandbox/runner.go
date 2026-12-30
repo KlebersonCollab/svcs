@@ -128,7 +128,28 @@ func FindAffectedTests(ctx context.Context, mgr *namespace.Manager, intentID str
 }
 
 func isTestSymbol(sym store.Symbol) bool {
-	return strings.HasPrefix(sym.Name, "Test") || strings.HasPrefix(sym.Name, "test_")
+	return sym.Kind == "test" || strings.HasPrefix(sym.Name, "Test") || strings.HasPrefix(sym.Name, "test_")
+}
+
+type repoConfig struct {
+	GoTestCmd                  string `json:"go_test_cmd"`
+	PythonTestCmd              string `json:"python_test_cmd"`
+	VerificationTimeoutSeconds int    `json:"verification_timeout_seconds"`
+}
+
+func loadRepoConfig(sourceDir string) repoConfig {
+	if sourceDir == "" {
+		return repoConfig{}
+	}
+	data, err := os.ReadFile(filepath.Join(sourceDir, ".svcs", "config.json"))
+	if err != nil {
+		return repoConfig{}
+	}
+	var cfg repoConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return repoConfig{}
+	}
+	return cfg
 }
 
 // VerifyNamespace materializes an ephemeral workspace, runs affected tests, and cleans up on both success and failure.
@@ -136,9 +157,14 @@ func VerifyNamespace(ctx context.Context, mgr *namespace.Manager, intentID strin
 	if opts.TimeoutSeconds < 0 {
 		return VerificationProof{}, fmt.Errorf("%w: %d", ErrInvalidTimeout, opts.TimeoutSeconds)
 	}
+	cfg := loadRepoConfig(opts.SourceDir)
 	timeoutSec := opts.TimeoutSeconds
 	if timeoutSec == 0 {
-		timeoutSec = 30
+		if cfg.VerificationTimeoutSeconds > 0 {
+			timeoutSec = cfg.VerificationTimeoutSeconds
+		} else {
+			timeoutSec = 30
+		}
 	}
 
 	affectedTests, err := FindAffectedTests(ctx, mgr, intentID)
@@ -164,16 +190,19 @@ func VerifyNamespace(ctx context.Context, mgr *namespace.Manager, intentID strin
 		}, nil
 	}
 
-	var goTests, pyTests []store.Symbol
+	testsByLang := make(map[string][]store.Symbol)
 	testNames := make([]string, 0, len(affectedTests))
 	for _, t := range affectedTests {
 		testNames = append(testNames, t.Name)
-		if t.Language == "python" || strings.HasSuffix(t.FilePath, ".py") {
-			pyTests = append(pyTests, t)
-		} else {
-			goTests = append(goTests, t)
-		}
+		lang := detectTestLanguage(t)
+		testsByLang[lang] = append(testsByLang[lang], t)
 	}
+
+	langs := make([]string, 0, len(testsByLang))
+	for lang := range testsByLang {
+		langs = append(langs, lang)
+	}
+	sort.Strings(langs)
 
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
@@ -188,18 +217,14 @@ func VerifyNamespace(ctx context.Context, mgr *namespace.Manager, intentID strin
 	var cmdStrings []string
 	exitCode := 0
 
-	if len(goTests) > 0 {
-		code, cmdStr, out := runGoTests(runCtx, ws.RootDir, env, goTests)
-		cmdStrings = append(cmdStrings, cmdStr)
-		combinedOut.WriteString(out)
-		if code != 0 {
-			exitCode = code
+	for _, lang := range langs {
+		if exitCode != 0 {
+			break
 		}
-	}
-
-	if exitCode == 0 && len(pyTests) > 0 {
-		code, cmdStr, out := runPythonTests(runCtx, ws.RootDir, env, pyTests)
-		cmdStrings = append(cmdStrings, cmdStr)
+		code, cmdStr, out := dispatchLanguageTests(runCtx, ws.RootDir, env, lang, testsByLang[lang], cfg)
+		if cmdStr != "" {
+			cmdStrings = append(cmdStrings, cmdStr)
+		}
 		combinedOut.WriteString(out)
 		if code != 0 {
 			exitCode = code
@@ -221,6 +246,105 @@ func VerifyNamespace(ctx context.Context, mgr *namespace.Manager, intentID strin
 		return proof, fmt.Errorf("%w: exit code %d", ErrVerificationFailed, exitCode)
 	}
 	return proof, nil
+}
+
+func detectTestLanguage(sym store.Symbol) string {
+	switch strings.ToLower(strings.TrimSpace(sym.Language)) {
+	case "go":
+		return "go"
+	case "python", "py":
+		return "python"
+	case "rust", "rs":
+		return "rust"
+	case "javascript", "js", "typescript", "ts":
+		return "node"
+	case "csharp", "c#", "cs":
+		return "csharp"
+	case "java":
+		return "java"
+	}
+
+	switch strings.ToLower(filepath.Ext(sym.FilePath)) {
+	case ".go":
+		return "go"
+	case ".py":
+		return "python"
+	case ".rs":
+		return "rust"
+	case ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx":
+		return "node"
+	case ".cs":
+		return "csharp"
+	case ".java":
+		return "java"
+	}
+	return "unknown"
+}
+
+func dispatchLanguageTests(ctx context.Context, dir string, env []string, lang string, tests []store.Symbol, cfg repoConfig) (int, string, string) {
+	switch lang {
+	case "go":
+		if cmd := strings.TrimSpace(cfg.GoTestCmd); cmd != "" && cmd != "go test ./..." {
+			return runConfiguredCommand(ctx, dir, env, cmd)
+		}
+		return runGoTests(ctx, dir, env, tests)
+	case "python":
+		if cmd := strings.TrimSpace(cfg.PythonTestCmd); cmd != "" && cmd != "pytest" {
+			return runConfiguredCommand(ctx, dir, env, cmd)
+		}
+		return runPythonTests(ctx, dir, env, tests)
+	case "rust":
+		return execCommand(ctx, dir, env, "cargo", "test")
+	case "node":
+		return execCommand(ctx, dir, env, "npm", "test")
+	case "csharp":
+		return execCommand(ctx, dir, env, "dotnet", "test")
+	case "java":
+		if fileExists(filepath.Join(dir, "pom.xml")) {
+			return execCommand(ctx, dir, env, "mvn", "test")
+		}
+		return execCommand(ctx, dir, env, "gradle", "test")
+	default:
+		return dispatchByProjectFiles(ctx, dir, env, tests, cfg)
+	}
+}
+
+func dispatchByProjectFiles(ctx context.Context, dir string, env []string, tests []store.Symbol, cfg repoConfig) (int, string, string) {
+	switch {
+	case fileExists(filepath.Join(dir, "go.mod")):
+		if cmd := strings.TrimSpace(cfg.GoTestCmd); cmd != "" && cmd != "go test ./..." {
+			return runConfiguredCommand(ctx, dir, env, cmd)
+		}
+		return runGoTests(ctx, dir, env, tests)
+	case fileExists(filepath.Join(dir, "Cargo.toml")):
+		return execCommand(ctx, dir, env, "cargo", "test")
+	case fileExists(filepath.Join(dir, "package.json")):
+		return execCommand(ctx, dir, env, "npm", "test")
+	case fileExists(filepath.Join(dir, "pom.xml")):
+		return execCommand(ctx, dir, env, "mvn", "test")
+	case fileExists(filepath.Join(dir, "build.gradle")) || fileExists(filepath.Join(dir, "build.gradle.kts")):
+		return execCommand(ctx, dir, env, "gradle", "test")
+	case fileExists(filepath.Join(dir, "pyproject.toml")) || fileExists(filepath.Join(dir, "pytest.ini")) || fileExists(filepath.Join(dir, "setup.py")):
+		if cmd := strings.TrimSpace(cfg.PythonTestCmd); cmd != "" && cmd != "pytest" {
+			return runConfiguredCommand(ctx, dir, env, cmd)
+		}
+		return runPythonTests(ctx, dir, env, tests)
+	default:
+		return 1, "", "unsupported test ecosystem: no matching language or project manifest"
+	}
+}
+
+func runConfiguredCommand(ctx context.Context, dir string, env []string, rawCmd string) (int, string, string) {
+	fields := strings.Fields(rawCmd)
+	if len(fields) == 0 {
+		return 1, "", "empty configured test command"
+	}
+	return execCommand(ctx, dir, env, fields[0], fields[1:]...)
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 func runGoTests(ctx context.Context, dir string, env []string, tests []store.Symbol) (int, string, string) {
@@ -287,6 +411,8 @@ func sanitizedEnv() []string {
 		"PATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP",
 		"GOPATH", "GOMODCACHE", "GOCACHE", "GOTOOLCHAIN",
 		"CGO_ENABLED", "CC", "CXX", "SystemRoot", "WINDIR",
+		"CARGO_HOME", "RUSTUP_HOME", "PYTHONPATH", "VIRTUAL_ENV",
+		"NODE_PATH", "JAVA_HOME", "DOTNET_ROOT",
 	}
 	var env []string
 	for _, k := range allow {

@@ -222,3 +222,111 @@ func TestPatchSymbolSyntaxValidationGate(t *testing.T) {
 		t.Fatalf("PatchSymbol valid Python error = %v", err)
 	}
 }
+
+func TestPolyglotAddAndPatchSymbol(t *testing.T) {
+	ctx, st, mgr := setupTestEnv(t)
+
+	if _, err := mgr.Fork(ctx, "ns_poly", "cs_base"); err != nil {
+		t.Fatalf("Fork: %v", err)
+	}
+
+	cases := []struct {
+		name     string
+		filePath string
+		addCode  string
+		patch    string
+		wantLang string
+		wantKind string
+	}{
+		{
+			name:     "typescript",
+			filePath: "math.ts",
+			addCode:  "export function add(a: number, b: number): number {\n  return a + b;\n}\n",
+			patch:    "export function add(a: number, b: number): number {\n  return a + b + 1;\n}\n",
+			wantLang: "typescript",
+			wantKind: "function",
+		},
+		{
+			name:     "rust",
+			filePath: "math.rs",
+			addCode:  "pub fn multiply(a: i32, b: i32) -> i32 {\n    a * b\n}\n",
+			patch:    "pub fn multiply(a: i32, b: i32) -> i32 {\n    a * b * 2\n}\n",
+			wantLang: "rust",
+			wantKind: "function",
+		},
+		{
+			name:     "php_snippet_without_open_tag",
+			filePath: "helper.php",
+			addCode:  "function greet($name) {\n    return 'hi ' . $name;\n}\n",
+			patch:    "function greet($name) {\n    return 'hello ' . $name;\n}\n",
+			wantLang: "php",
+			wantKind: "function",
+		},
+		{
+			name:     "java_bare_method",
+			filePath: "Calc.java",
+			addCode:  "public int square(int x) {\n    return x * x;\n}\n",
+			patch:    "public int square(int x) {\n    return x * x + 0;\n}\n",
+			wantLang: "java",
+			wantKind: "method",
+		},
+		{
+			name:     "lua",
+			filePath: "util.lua",
+			addCode:  "function clamp(v, lo, hi)\n  return v\nend\n",
+			patch:    "function clamp(v, lo, hi)\n  if v < lo then return lo end\n  return v\nend\n",
+			wantLang: "lua",
+			wantKind: "function",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			added, err := mgr.AddSymbol(ctx, "ns_poly", tc.filePath, tc.addCode)
+			if err != nil {
+				t.Fatalf("AddSymbol(%s): %v", tc.filePath, err)
+			}
+			if added.Language != tc.wantLang {
+				t.Fatalf("Language = %q, want %q", added.Language, tc.wantLang)
+			}
+			if added.Kind != tc.wantKind {
+				t.Fatalf("Kind = %q, want %q", added.Kind, tc.wantKind)
+			}
+			if added.StartLine < 1 {
+				t.Fatalf("StartLine = %d, want >= 1", added.StartLine)
+			}
+
+			patched, err := mgr.PatchSymbol(ctx, "ns_poly", added.ID, tc.patch)
+			if err != nil {
+				t.Fatalf("PatchSymbol(%s): %v", tc.filePath, err)
+			}
+			if patched.ContentHash == added.ContentHash {
+				t.Fatalf("expected ContentHash to change after patch")
+			}
+		})
+	}
+
+	// Verify PatchSymbol prefers Kind+Name match when multiple symbols exist.
+	tsSrc := []byte("export class Widget {\n  render(): string { return 'a'; }\n}\n")
+	tsSyms, err := graph.IndexFile(ctx, st, "widget.ts", tsSrc)
+	if err != nil {
+		t.Fatalf("IndexFile widget.ts: %v", err)
+	}
+	var methodSym store.Symbol
+	for _, s := range tsSyms {
+		if s.Kind == "method" && s.Name == "render" {
+			methodSym = s
+			break
+		}
+	}
+	if methodSym.ID == "" {
+		t.Fatalf("expected method render in widget.ts")
+	}
+	patchedMethod, err := mgr.PatchSymbol(ctx, "ns_poly", methodSym.ID, "export class Widget {\n  render(): string { return 'b'; }\n}\n")
+	if err != nil {
+		t.Fatalf("PatchSymbol method in class: %v", err)
+	}
+	if patchedMethod.Kind != "method" || patchedMethod.Name != "render" {
+		t.Fatalf("expected patched symbol to match method render, got %s %s", patchedMethod.Kind, patchedMethod.Name)
+	}
+}

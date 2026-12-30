@@ -3,16 +3,19 @@ package bridge
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	_ "modernc.org/sqlite"
 
 	"github.com/kleber/svcs/internal/graph"
+	"github.com/kleber/svcs/internal/ignore"
 	"github.com/kleber/svcs/internal/parser"
 	"github.com/kleber/svcs/internal/store"
 )
@@ -137,6 +140,10 @@ func Sync(ctx context.Context, repoDir string, opts SyncOptions) (SyncResult, er
 }
 
 func gitDiffFiles(repoDir, oldSHA, newSHA string) ([]string, error) {
+	matcher, err := ignore.LoadFromDir(repoDir)
+	if err != nil {
+		return nil, fmt.Errorf("load ignore rules: %w", err)
+	}
 	out, err := gitOutput(repoDir, "diff", "--name-only", oldSHA, newSHA)
 	if err != nil {
 		return nil, err
@@ -147,8 +154,12 @@ func gitDiffFiles(repoDir, oldSHA, newSHA string) ([]string, error) {
 	var files []string
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
-		if line != "" {
-			files = append(files, line)
+		if line == "" {
+			continue
+		}
+		slashRel := filepath.ToSlash(line)
+		if !matcher.Match(slashRel, false) {
+			files = append(files, slashRel)
 		}
 	}
 	return files, nil
@@ -195,10 +206,28 @@ func loadPendingChangeSets(ctx context.Context, dbPath, lastSyncedID string) ([]
 }
 
 func isProofVerified(proof string) bool {
-	if strings.TrimSpace(proof) == "" {
+	trimmed := strings.TrimSpace(proof)
+	if trimmed == "" {
 		return false
 	}
-	return strings.Contains(proof, "exit_code=0") || strings.Contains(proof, "exit=0")
+	if strings.HasPrefix(trimmed, "{") {
+		var payload struct {
+			ExitCode *int `json:"exit_code"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+			return false
+		}
+		return payload.ExitCode != nil && *payload.ExitCode == 0
+	}
+	tokens := strings.FieldsFunc(trimmed, func(r rune) bool {
+		return r == ';' || r == ',' || unicode.IsSpace(r)
+	})
+	for _, tok := range tokens {
+		if tok == "exit_code=0" {
+			return true
+		}
+	}
+	return false
 }
 
 func renderStoreFilesToDisk(ctx context.Context, st store.Store, dbPath, repoDir string) error {
@@ -229,44 +258,94 @@ func renderStoreFilesToDisk(ctx context.Context, st store.Store, dbPath, repoDir
 		if err != nil || len(syms) == 0 {
 			continue
 		}
-		sort.Slice(syms, func(i, j int) bool { return syms[i].StartLine < syms[j].StartLine })
+		sort.Slice(syms, func(i, j int) bool {
+			if syms[i].StartLine != syms[j].StartLine {
+				return syms[i].StartLine < syms[j].StartLine
+			}
+			return syms[i].EndLine < syms[j].EndLine
+		})
 
 		target := filepath.Join(repoDir, filepath.FromSlash(rel))
 		existing, err := os.ReadFile(target)
-		var header string
+		var rendered string
 		if err == nil {
-			firstLine := syms[0].StartLine
-			if firstLine > 1 {
-				lines := strings.Split(string(existing), "\n")
-				if firstLine-1 <= len(lines) {
-					header = strings.Join(lines[:firstLine-1], "\n")
-				}
-			}
-		} else if syms[0].Language == "go" {
-			header = "package main\n"
+			rendered = spliceFileSymbols(string(existing), syms)
+		} else {
+			rendered = renderNewFileSymbols(syms)
 		}
-
-		var out strings.Builder
-		if header != "" {
-			out.WriteString(strings.TrimRight(header, "\n"))
-			out.WriteString("\n\n")
-		}
-		for i, sym := range syms {
-			if i > 0 {
-				out.WriteString("\n\n")
-			}
-			out.WriteString(strings.TrimSpace(sym.Body))
-		}
-		out.WriteString("\n")
 
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(target, []byte(out.String()), 0o644); err != nil {
+		if err := os.WriteFile(target, []byte(rendered), 0o644); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func spliceFileSymbols(existing string, syms []store.Symbol) string {
+	normalized := strings.ReplaceAll(existing, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
+	lineCount := len(lines)
+	if strings.HasSuffix(normalized, "\n") && lineCount > 0 {
+		lineCount--
+	}
+
+	var inRange []store.Symbol
+	var appended []store.Symbol
+	for _, sym := range syms {
+		if sym.StartLine >= 1 && sym.EndLine >= sym.StartLine && sym.EndLine <= lineCount {
+			inRange = append(inRange, sym)
+		} else {
+			appended = append(appended, sym)
+		}
+	}
+
+	var outLines []string
+	cursor := 0
+	for _, sym := range inRange {
+		startIdx := sym.StartLine - 1
+		if startIdx < cursor {
+			continue
+		}
+		outLines = append(outLines, lines[cursor:startIdx]...)
+		body := strings.TrimRight(strings.ReplaceAll(sym.Body, "\r\n", "\n"), "\n")
+		outLines = append(outLines, strings.Split(body, "\n")...)
+		cursor = sym.EndLine
+	}
+	outLines = append(outLines, lines[cursor:]...)
+
+	if len(appended) > 0 {
+		for len(outLines) > 0 && outLines[len(outLines)-1] == "" {
+			outLines = outLines[:len(outLines)-1]
+		}
+		for _, sym := range appended {
+			if len(outLines) > 0 {
+				outLines = append(outLines, "")
+			}
+			body := strings.TrimSpace(strings.ReplaceAll(sym.Body, "\r\n", "\n"))
+			outLines = append(outLines, strings.Split(body, "\n")...)
+		}
+		outLines = append(outLines, "")
+	}
+
+	return strings.Join(outLines, "\n")
+}
+
+func renderNewFileSymbols(syms []store.Symbol) string {
+	var out strings.Builder
+	if len(syms) > 0 && syms[0].Language == "go" {
+		out.WriteString("package main\n\n")
+	}
+	for i, sym := range syms {
+		if i > 0 {
+			out.WriteString("\n\n")
+		}
+		out.WriteString(strings.TrimSpace(sym.Body))
+	}
+	out.WriteString("\n")
+	return out.String()
 }
 
 func formatGitCommitMessage(cs store.ChangeSet) string {

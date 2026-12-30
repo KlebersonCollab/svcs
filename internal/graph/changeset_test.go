@@ -144,6 +144,30 @@ func CalculateTax(v float64) float64 {
 		t.Fatalf("expected ErrMissingVerificationProof when proof is empty, got %v", err)
 	}
 
+	for _, badProof := range []string{
+		"not-json",
+		`{"output_sha256":"abc123"}`,
+		`{"exit_code":1,"output_sha256":"abc123"}`,
+		"exit_code=1;sha256=abc123",
+	} {
+		_, err := graph.BuildChangeSet(ctx, mgr, "intent-ac2", graph.ChangeSetOptions{
+			ParentID:          "cs_0",
+			Intent:            "AC-1: increase tax rate to 20%",
+			VerificationProof: badProof,
+		})
+		if !errors.Is(err, graph.ErrVerificationFailed) {
+			t.Fatalf("expected ErrVerificationFailed for proof %q, got %v", badProof, err)
+		}
+	}
+
+	if _, err := graph.BuildChangeSet(ctx, mgr, "intent-ac2", graph.ChangeSetOptions{
+		ParentID:          "cs_0",
+		Intent:            "AC-1: increase tax rate to 20%",
+		VerificationProof: "exit_code=0;sha256=abc123",
+	}); err != nil {
+		t.Fatalf("BuildChangeSet key-value exit_code=0 error = %v", err)
+	}
+
 	cs, err := graph.BuildChangeSet(ctx, mgr, "intent-ac2", graph.ChangeSetOptions{
 		ParentID:          "cs_0",
 		Intent:            "AC-1: increase tax rate to 20%",
@@ -201,6 +225,9 @@ func Unrelated() int {
 	})
 	if err != nil {
 		t.Fatalf("CommitChangeSet cs1 error = %v", err)
+	}
+	if _, err := mgr.Get(ctx, "ns-1"); !errors.Is(err, namespace.ErrNamespaceNotFound) {
+		t.Fatalf("expected committed namespace ns-1 to be discarded, got err=%v", err)
 	}
 
 	// cs2 touches only Unrelated.

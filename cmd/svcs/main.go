@@ -198,7 +198,8 @@ func runServe(args []string, out io.Writer) int {
 	}
 	defer func() { _ = mgr.Close() }()
 
-	srv := mcp.NewServerWithOptions(st, mgr, nil, mcp.ServerOptions{RepoDir: *repoDir})
+	hist := mcp.NewGraphHistoryProvider(st, filepath.Join(*dataDir, "svcs.db"))
+	srv := mcp.NewServerWithOptions(st, mgr, hist, mcp.ServerOptions{RepoDir: *repoDir})
 	if *httpAddr == "" {
 		if err := srv.ServeStdio(ctx, os.Stdin, out); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintf(out, "serve stdio: %v\n", err)

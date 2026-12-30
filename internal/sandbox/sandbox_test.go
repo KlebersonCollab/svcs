@@ -311,3 +311,132 @@ func TestMaterializeWorkspace_SkipsGitignoredFiles(t *testing.T) {
 		t.Fatalf("expected billing.go to be materialized: %v", err)
 	}
 }
+
+func TestFindAffectedTests_KindTest(t *testing.T) {
+	ctx := context.Background()
+	repoDir, st, mgr, calcTax := setupTestRepo(t, `package billing`)
+
+	customTest, err := st.UpsertSymbol(ctx, store.Symbol{
+		Name:        "should_calculate_tax",
+		Kind:        "test",
+		Language:    "rust",
+		FilePath:    "tests/tax_test.rs",
+		Signature:   "fn should_calculate_tax()",
+		ContentHash: "hash_custom_test",
+		Body:        "#[test] fn should_calculate_tax() {}",
+	})
+	if err != nil {
+		t.Fatalf("UpsertSymbol error = %v", err)
+	}
+	if err := st.AddEdge(ctx, store.Edge{
+		FromID: customTest.ID,
+		ToID:   calcTax.ID,
+		Kind:   store.EdgeVerifies,
+	}); err != nil {
+		t.Fatalf("UpsertEdge error = %v", err)
+	}
+	_ = repoDir
+
+	if _, err := mgr.Fork(ctx, "intent-kind-test", "cs_0"); err != nil {
+		t.Fatalf("Fork error = %v", err)
+	}
+	if _, err := mgr.PatchSymbol(ctx, "intent-kind-test", calcTax.ID, `func CalculateTax(v float64) float64 {
+	return v * 0.15
+}`); err != nil {
+		t.Fatalf("PatchSymbol error = %v", err)
+	}
+
+	tests, err := sandbox.FindAffectedTests(ctx, mgr, "intent-kind-test")
+	if err != nil {
+		t.Fatalf("FindAffectedTests error = %v", err)
+	}
+	if len(tests) != 1 || tests[0].Name != "should_calculate_tax" {
+		t.Fatalf("expected [should_calculate_tax], got %+v", tests)
+	}
+}
+
+func TestVerifyNamespace_ConfigJSON(t *testing.T) {
+	ctx := context.Background()
+	testSrc := `package billing
+
+import "testing"
+
+func TestCalculateTax(t *testing.T) {
+	if CalculateTax(100) != 20 {
+		t.Fatalf("expected 20, got %v", CalculateTax(100))
+	}
+}
+`
+	repoDir, _, mgr, calcTax := setupTestRepo(t, testSrc)
+
+	svcsDir := filepath.Join(repoDir, ".svcs")
+	if err := os.MkdirAll(svcsDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll .svcs error = %v", err)
+	}
+	cfgJSON := `{"go_test_cmd":"go test -v ./...","python_test_cmd":"pytest","verification_timeout_seconds":25}`
+	if err := os.WriteFile(filepath.Join(svcsDir, "config.json"), []byte(cfgJSON), 0o644); err != nil {
+		t.Fatalf("write config.json error = %v", err)
+	}
+
+	if _, err := mgr.Fork(ctx, "intent-cfg", "cs_0"); err != nil {
+		t.Fatalf("Fork error = %v", err)
+	}
+	if _, err := mgr.PatchSymbol(ctx, "intent-cfg", calcTax.ID, `func CalculateTax(v float64) float64 {
+	return v * 0.2
+}`); err != nil {
+		t.Fatalf("PatchSymbol error = %v", err)
+	}
+
+	proof, err := sandbox.VerifyNamespace(ctx, mgr, "intent-cfg", sandbox.VerifyOptions{
+		SourceDir:   repoDir,
+		TempBaseDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("VerifyNamespace error = %v (output:\n%s)", err, proof.Output)
+	}
+	if proof.Command != "go test -v ./..." {
+		t.Fatalf("expected configured command %q, got %q", "go test -v ./...", proof.Command)
+	}
+}
+
+func TestVerifyNamespace_PolyglotDispatchNotRoutedToGo(t *testing.T) {
+	ctx := context.Background()
+	repoDir, st, mgr, calcTax := setupTestRepo(t, `package billing`)
+
+	rustTest, err := st.UpsertSymbol(ctx, store.Symbol{
+		Name:        "it_computes_tax",
+		Kind:        "test",
+		Language:    "rust",
+		FilePath:    "src/lib.rs",
+		Signature:   "fn it_computes_tax()",
+		ContentHash: "hash_rust_test",
+		Body:        "#[test] fn it_computes_tax() {}",
+	})
+	if err != nil {
+		t.Fatalf("UpsertSymbol error = %v", err)
+	}
+	if err := st.AddEdge(ctx, store.Edge{
+		FromID: rustTest.ID,
+		ToID:   calcTax.ID,
+		Kind:   store.EdgeVerifies,
+	}); err != nil {
+		t.Fatalf("UpsertEdge error = %v", err)
+	}
+
+	if _, err := mgr.Fork(ctx, "intent-rust", "cs_0"); err != nil {
+		t.Fatalf("Fork error = %v", err)
+	}
+	if _, err := mgr.PatchSymbol(ctx, "intent-rust", calcTax.ID, `func CalculateTax(v float64) float64 {
+	return v * 0.3
+}`); err != nil {
+		t.Fatalf("PatchSymbol error = %v", err)
+	}
+
+	proof, _ := sandbox.VerifyNamespace(ctx, mgr, "intent-rust", sandbox.VerifyOptions{
+		SourceDir:   repoDir,
+		TempBaseDir: t.TempDir(),
+	})
+	if !strings.HasPrefix(proof.Command, "cargo test") {
+		t.Fatalf("expected cargo test dispatch for rust test, got %q", proof.Command)
+	}
+}
