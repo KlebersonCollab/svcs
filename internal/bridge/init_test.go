@@ -139,3 +139,33 @@ func TestInitNonGitRespectsGitignoreAndSvcsignore(t *testing.T) {
 		t.Fatalf("expected KeepFn to be indexed, got %d", len(syms))
 	}
 }
+
+func TestInitPrunesStaleFilesFromExistingDB(t *testing.T) {
+	ctx := context.Background()
+	dir := initTestGitRepo(t)
+
+	writeRepoFile(t, dir, "old.go", "package billing\n\nfunc OldFn() int { return 7 }\n")
+	runGit(t, dir, "add", "old.go")
+	runGit(t, dir, "commit", "-m", "add old.go")
+
+	if _, err := bridge.Init(ctx, dir, bridge.InitOptions{RequireGit: true}); err != nil {
+		t.Fatalf("first Init error = %v", err)
+	}
+
+	runGit(t, dir, "rm", "old.go")
+	runGit(t, dir, "commit", "-m", "remove old.go")
+
+	if _, err := bridge.Init(ctx, dir, bridge.InitOptions{RequireGit: true}); err != nil {
+		t.Fatalf("second Init error = %v", err)
+	}
+
+	st, err := store.OpenSQLite(ctx, filepath.Join(dir, ".svcs", "svcs.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite error = %v", err)
+	}
+	defer st.Close()
+
+	if syms, err := st.FindSymbolsByName(ctx, "OldFn"); err != nil || len(syms) != 0 {
+		t.Fatalf("expected OldFn to be pruned on re-init, got %+v (err=%v)", syms, err)
+	}
+}

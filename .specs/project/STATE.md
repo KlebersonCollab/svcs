@@ -1,8 +1,8 @@
 # Project State & Context
 
 ## 🏁 Session Status
-- **Current Task**: Completed **`feat-15-sync-delete-cleanup`** (`svcs sync` prunes symbols and edges of deleted Git files from `svcs.db`) — `74/74` tasks complete across `feat-01`–`feat-15` (`feat-13` Zig superseded).
-- **Progress**: 74/74 tasks complete (100%). All 13 Go packages, Python Plugin SDK tests, `svcs-hook.test.js` (6/6), `.svcs/bin/svcs.exe` build, and `verify-sdd-integrity.js` pass.
+- **Current Task**: Completed **`feat-16-init-prune-stale-files`** (`svcs init` prunes stale `file_path` entries from `.svcs/svcs.db` on re-run) — `77/77` tasks complete across `feat-01`–`feat-16` (`feat-13` Zig superseded).
+- **Progress**: 77/77 tasks complete (100%). All 13 Go packages, Python Plugin SDK tests, `svcs-hook.test.js` (6/6), `.svcs/bin/svcs.exe` build, and `verify-sdd-integrity.js` pass.
 - **Next Steps**:
   1. Create initial Git commit (`git add` + `git commit`) when ready.
   2. Run `svcs init` and `svcs serve` to dogfood SVCS on its own repository.

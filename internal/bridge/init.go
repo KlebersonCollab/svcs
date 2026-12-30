@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -96,6 +97,9 @@ func Init(ctx context.Context, repoDir string, opts InitOptions) (InitResult, er
 		res.IndexedSymbols += len(syms)
 	}
 
+	if err := pruneStaleFilesOnInit(ctx, st, dbPath, files); err != nil {
+		return InitResult{}, err
+	}
 	if err := saveBridgeState(repoDir, bridgeState{LastSyncedSHA: headSHA}); err != nil {
 		return InitResult{}, err
 	}
@@ -224,4 +228,42 @@ func saveBridgeState(repoDir string, state bridgeState) error {
 		return err
 	}
 	return os.WriteFile(path, data, 0o644)
+}
+
+func pruneStaleFilesOnInit(ctx context.Context, st store.Store, dbPath string, currentFiles []string) error {
+	active := make(map[string]struct{}, len(currentFiles))
+	for _, f := range currentFiles {
+		active[filepath.ToSlash(f)] = struct{}{}
+	}
+
+	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(2000)", filepath.ToSlash(dbPath)))
+	if err != nil {
+		return fmt.Errorf("open db for init prune: %w", err)
+	}
+	defer db.Close()
+
+	rows, err := db.QueryContext(ctx, "SELECT DISTINCT file_path FROM symbols")
+	if err != nil {
+		return fmt.Errorf("query tracked file_path: %w", err)
+	}
+	var stale []string
+	for rows.Next() {
+		var fp string
+		if err := rows.Scan(&fp); err == nil {
+			if _, ok := active[filepath.ToSlash(fp)]; !ok {
+				stale = append(stale, fp)
+			}
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	_ = db.Close()
+
+	for _, fp := range stale {
+		if _, err := pruneDeletedFile(ctx, st, fp); err != nil {
+			return fmt.Errorf("prune stale %s: %w", fp, err)
+		}
+	}
+	return nil
 }
