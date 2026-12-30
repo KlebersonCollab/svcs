@@ -9,6 +9,16 @@
       }
     ]
   },
+  "svcs-workflow-gate": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node scripts/svcs-hook.js session-start",
+        "timeout": 10
+      }
+    ]
+  },
   "sdd-tier1-safety-gate": {
     "enabled": true,
     "PreToolUse": [
@@ -24,12 +34,37 @@
       }
     ]
   },
+  "svcs-namespace-commit-gate": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node scripts/svcs-hook.js pre-tool-use",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
   "sdd-drift-stop-gate": {
     "enabled": true,
     "Stop": [
       {
         "type": "command",
         "command": "node scripts/sdd-hook.js stop",
+        "timeout": 10
+      }
+    ]
+  },
+  "svcs-sync-stop-gate": {
+    "enabled": true,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node scripts/svcs-hook.js stop",
         "timeout": 10
       }
     ]
