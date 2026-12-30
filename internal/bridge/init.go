@@ -27,6 +27,7 @@ const bridgeStateFile = "bridge_state.json"
 // InitOptions configures svcs init behavior.
 type InitOptions struct {
 	RequireGit bool
+	NoHooks    bool
 }
 
 // InitResult summarizes the outcome of svcs init.
@@ -61,7 +62,7 @@ func Init(ctx context.Context, repoDir string, opts InitOptions) (InitResult, er
 		if err != nil {
 			return InitResult{}, err
 		}
-		if err := ensureGitExclude(repoDir); err != nil {
+		if err := ensureGitExclude(repoDir, !opts.NoHooks); err != nil {
 			return InitResult{}, err
 		}
 	} else {
@@ -97,6 +98,11 @@ func Init(ctx context.Context, repoDir string, opts InitOptions) (InitResult, er
 
 	if err := saveBridgeState(repoDir, bridgeState{LastSyncedSHA: headSHA}); err != nil {
 		return InitResult{}, err
+	}
+	if !opts.NoHooks {
+		if err := installDefaultHooks(repoDir); err != nil {
+			return InitResult{}, err
+		}
 	}
 	return res, nil
 }
@@ -166,7 +172,7 @@ func walkRepoFiles(dir string) ([]string, error) {
 	return files, err
 }
 
-func ensureGitExclude(repoDir string) error {
+func ensureGitExclude(repoDir string, excludeHooks bool) error {
 	excludePath := filepath.Join(repoDir, ".git", "info", "exclude")
 	if err := os.MkdirAll(filepath.Dir(excludePath), 0o755); err != nil {
 		return fmt.Errorf("mkdir .git/info: %w", err)
@@ -175,14 +181,24 @@ func ensureGitExclude(repoDir string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("read .git/info/exclude: %w", err)
 	}
-	if strings.Contains(string(existing), ".svcs/") {
-		return nil
+	patterns := []string{".svcs/"}
+	if excludeHooks {
+		patterns = append(patterns, ".agents/hooks.json", ".agents/scripts/svcs-hook.js")
 	}
 	content := string(existing)
-	if content != "" && !strings.HasSuffix(content, "\n") {
-		content += "\n"
+	added := false
+	for _, p := range patterns {
+		if !strings.Contains(content, p) {
+			if content != "" && !strings.HasSuffix(content, "\n") {
+				content += "\n"
+			}
+			content += p + "\n"
+			added = true
+		}
 	}
-	content += ".svcs/\n"
+	if !added {
+		return nil
+	}
 	return os.WriteFile(excludePath, []byte(content), 0o644)
 }
 

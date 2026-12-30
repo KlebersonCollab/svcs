@@ -1,0 +1,234 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Antigravity Native Lifecycle Hook Runner for SVCS Semantic VCS
+ *
+ * Executes SessionStart, PreToolUse, and Stop hooks for `.agents/hooks.json`.
+ * Zero external npm dependencies; uses Node.js built-ins only.
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const REPO_ROOT = path.resolve(__dirname, '../..');
+
+function resolveRootDir(payload, options = {}) {
+  if (options.rootDir) return options.rootDir;
+  if (payload && Array.isArray(payload.workspacePaths) && payload.workspacePaths[0]) {
+    return payload.workspacePaths[0];
+  }
+  return REPO_ROOT;
+}
+
+function readBridgeState(rootDir) {
+  const statePath = path.join(rootDir, '.svcs', 'bridge_state.json');
+  if (!fs.existsSync(statePath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function getGitHead(rootDir) {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: rootDir,
+      encoding: 'utf8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim();
+  } catch {
+    return '';
+  }
+}
+
+function isWorkingTreeClean(rootDir) {
+  try {
+    const out = execFileSync('git', ['status', '--porcelain'], {
+      cwd: rootDir,
+      encoding: 'utf8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    return out.trim().length === 0;
+  } catch {
+    return false;
+  }
+}
+
+function listOpenNamespaces(rootDir) {
+  const nsDbPath = path.join(rootDir, '.svcs', 'namespaces.db');
+  if (!fs.existsSync(nsDbPath)) return [];
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(nsDbPath, { readOnly: true });
+    try {
+      const tableCheck = db
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='namespaces'")
+        .get();
+      if (!tableCheck) return [];
+      const rows = db.prepare('SELECT intent_id FROM namespaces ORDER BY created_at ASC').all();
+      return rows.map((r) => String(r.intent_id));
+    } finally {
+      db.close();
+    }
+  } catch {
+    return [];
+  }
+}
+
+function countOpenNamespaces(rootDir) {
+  return listOpenNamespaces(rootDir).length;
+}
+
+function handleSessionStart(payload = {}, options = {}) {
+  const rootDir = resolveRootDir(payload, options);
+  const svcsDbPath = path.join(rootDir, '.svcs', 'svcs.db');
+  if (!fs.existsSync(svcsDbPath)) {
+    return {};
+  }
+
+  const bridge = readBridgeState(rootDir);
+  const lastSynced = bridge && bridge.last_synced_sha ? String(bridge.last_synced_sha) : '';
+  const headSHA = (options.getGitHead ? options.getGitHead(rootDir) : getGitHead(rootDir)) || '';
+  const openNamespaces = listOpenNamespaces(rootDir);
+
+  let syncLine = '- SVCS Bridge: initialized';
+  if (lastSynced && headSHA) {
+    syncLine =
+      lastSynced === headSHA
+        ? `- SVCS Bridge: in sync with HEAD (${headSHA.slice(0, 7)})`
+        : `- SVCS Bridge: OUT OF SYNC (last_synced=${lastSynced.slice(0, 7)}, HEAD=${headSHA.slice(0, 7)}). Run .\\.svcs\\bin\\svcs.exe sync when working tree is clean.`;
+  }
+
+  const nsLine =
+    openNamespaces.length > 0
+      ? `- Open Intent Namespaces (${openNamespaces.length}): ${openNamespaces.join(', ')}`
+      : '- Open Intent Namespaces: 0';
+
+  const message = [
+    '🧭 [SVCS SEMANTIC VCS GATE — MANDATORY WORKFLOW]:',
+    'This repository runs SVCS with active MCP tools. Follow this workflow:',
+    '1. Explore Go/Python symbols & dependencies with `graph_query(symbol, depth)` and `history_why(target)` BEFORE reading full source files.',
+    '2. Isolate parallel/risky symbol edits with `namespace_fork(intent_id)` + `symbol_patch(intent_id, symbol_id, new_code)` + `merge_simulate(ns_a, ns_b)`.',
+    '3. Verify and commit semantic changes with `namespace_verify(intent_id)` + `namespace_commit(intent_id, intent, verification_proof)` before `git commit`.',
+    '4. After `git commit`, run `.\\.svcs\\bin\\svcs.exe sync` to keep the AST Graph & Cockpit UI aligned with HEAD.',
+    syncLine,
+    nsLine
+  ].join('\n');
+
+  return {
+    injectSteps: [
+      {
+        systemMessage: {
+          systemMessage: message
+        }
+      }
+    ]
+  };
+}
+
+function handlePreToolUse(payload = {}, options = {}) {
+  const rootDir = resolveRootDir(payload, options);
+  const toolCall = payload && payload.toolCall;
+  if (!toolCall || typeof toolCall !== 'object') {
+    return { decision: 'allow' };
+  }
+
+  const toolName = String(toolCall.name || '').toLowerCase();
+  if (toolName !== 'run_command') {
+    return { decision: 'allow' };
+  }
+
+  const args = toolCall.args || {};
+  const cmdLine = String(args.CommandLine || args.command || '');
+  if (!/\bgit\s+commit\b/i.test(cmdLine)) {
+    return { decision: 'allow' };
+  }
+
+  const openNamespaces = listOpenNamespaces(rootDir);
+  if (openNamespaces.length > 0) {
+    return {
+      decision: 'deny',
+      reason: `🚫 [SVCS NAMESPACE GATE] Cannot run "git commit" while ${openNamespaces.length} open Intent Namespace(s) exist (${openNamespaces.join(', ')}). Run namespace_verify + namespace_commit (or discard the namespace) first.`
+    };
+  }
+
+  return { decision: 'allow' };
+}
+
+function handleStop(payload = {}, options = {}) {
+  const terminationReason = String(payload.terminationReason || 'NO_TOOL_CALL');
+  const executionNum = typeof payload.executionNum === 'number' ? payload.executionNum : 1;
+
+  if (terminationReason !== 'NO_TOOL_CALL' || executionNum > 1 || executionNum <= 0) {
+    return { decision: 'allow' };
+  }
+
+  const rootDir = resolveRootDir(payload, options);
+  const bridge = readBridgeState(rootDir);
+  if (!bridge || !bridge.last_synced_sha) {
+    return { decision: 'allow' };
+  }
+
+  const headSHA = options.getGitHead ? options.getGitHead(rootDir) : getGitHead(rootDir);
+  if (!headSHA || headSHA === bridge.last_synced_sha) {
+    return { decision: 'allow' };
+  }
+
+  const clean = options.isWorkingTreeClean
+    ? options.isWorkingTreeClean(rootDir)
+    : isWorkingTreeClean(rootDir);
+  if (!clean) {
+    return { decision: 'allow' };
+  }
+
+  return {
+    decision: 'continue',
+    reason: `🔄 [SVCS STOP GATE] Git HEAD (${headSHA.slice(0, 7)}) is ahead of .svcs/bridge_state.json (${String(bridge.last_synced_sha).slice(0, 7)}) and the working tree is clean. Run .\\.svcs\\bin\\svcs.exe sync before finishing.`
+  };
+}
+
+function readStdinJson() {
+  try {
+    const raw = fs.readFileSync(0, 'utf8').trim();
+    if (!raw) return {};
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
+
+function main() {
+  const eventArg = String(process.argv[2] || '').toLowerCase();
+  const payload = readStdinJson();
+
+  let response = {};
+  if (eventArg === 'session-start' || eventArg === 'sessionstart') {
+    response = handleSessionStart(payload);
+  } else if (eventArg === 'pre-tool-use' || eventArg === 'pretooluse') {
+    response = handlePreToolUse(payload);
+  } else if (eventArg === 'stop') {
+    response = handleStop(payload);
+  } else {
+    response = { decision: 'allow' };
+  }
+
+  process.stdout.write(JSON.stringify(response) + '\n');
+}
+
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  handleSessionStart,
+  handlePreToolUse,
+  handleStop,
+  countOpenNamespaces,
+  listOpenNamespaces,
+  readBridgeState
+};
