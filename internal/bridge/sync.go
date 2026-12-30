@@ -71,6 +71,16 @@ func Sync(ctx context.Context, repoDir string, opts SyncOptions) (SyncResult, er
 			full := filepath.Join(repoDir, filepath.FromSlash(rel))
 			src, err := os.ReadFile(full)
 			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					pruned, pruneErr := pruneDeletedFile(ctx, st, rel)
+					if pruneErr != nil {
+						return SyncResult{}, fmt.Errorf("prune %s: %w", rel, pruneErr)
+					}
+					if pruned {
+						res.ReindexedFiles++
+					}
+					continue
+				}
 				continue
 			}
 			if _, err := graph.IndexFile(ctx, st, rel, src); err != nil {
@@ -269,4 +279,23 @@ func formatGitCommitMessage(cs store.ChangeSet) string {
 		cs.VerificationProof,
 		cs.ID,
 	)
+}
+
+func pruneDeletedFile(ctx context.Context, st store.Store, filePath string) (bool, error) {
+	syms, err := st.ListSymbolsByFile(ctx, filePath)
+	if err != nil {
+		return false, err
+	}
+	if len(syms) == 0 {
+		return false, nil
+	}
+	for _, sym := range syms {
+		if err := st.DeleteEdgesFrom(ctx, sym.ID); err != nil {
+			return false, err
+		}
+		if err := st.DeleteSymbol(ctx, sym.ID); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }

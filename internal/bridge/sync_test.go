@@ -113,3 +113,47 @@ func TestSyncRejectsDirtyWorktreeAndUnverifiedChangeSet(t *testing.T) {
 		t.Fatalf("expected ErrDirtyWorktree, got %v", err)
 	}
 }
+
+func TestSyncRemovesDeletedFilesFromGraph(t *testing.T) {
+	ctx := context.Background()
+	dir := initTestGitRepo(t)
+
+	writeRepoFile(t, dir, "obsolete.go", "package billing\n\nfunc ObsoleteFn() int { return 42 }\n")
+	runGit(t, dir, "add", "obsolete.go")
+	runGit(t, dir, "commit", "-m", "add obsolete.go")
+
+	if _, err := bridge.Init(ctx, dir, bridge.InitOptions{RequireGit: true}); err != nil {
+		t.Fatalf("Init error = %v", err)
+	}
+
+	st, err := store.OpenSQLite(ctx, filepath.Join(dir, ".svcs", "svcs.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	if syms, err := st.FindSymbolsByName(ctx, "ObsoleteFn"); err != nil || len(syms) != 1 {
+		_ = st.Close()
+		t.Fatalf("expected ObsoleteFn before delete, got %+v (err=%v)", syms, err)
+	}
+	_ = st.Close()
+
+	runGit(t, dir, "rm", "obsolete.go")
+	runGit(t, dir, "commit", "-m", "remove obsolete.go")
+
+	res, err := bridge.Sync(ctx, dir, bridge.SyncOptions{})
+	if err != nil {
+		t.Fatalf("Sync after delete error = %v", err)
+	}
+	if res.ReindexedFiles < 1 {
+		t.Fatalf("expected ReindexedFiles >= 1 on file deletion, got %d", res.ReindexedFiles)
+	}
+
+	st2, err := store.OpenSQLite(ctx, filepath.Join(dir, ".svcs", "svcs.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite after sync: %v", err)
+	}
+	defer st2.Close()
+
+	if syms, err := st2.FindSymbolsByName(ctx, "ObsoleteFn"); err != nil || len(syms) != 0 {
+		t.Fatalf("expected ObsoleteFn to be removed after sync, got %+v (err=%v)", syms, err)
+	}
+}

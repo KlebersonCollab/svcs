@@ -1,8 +1,8 @@
 # Project State & Context
 
 ## 🏁 Session Status
-- **Current Task**: Completed **`feat-14-extra-ast-adapters`** (Tree-sitter AST adapters for Java, C#, PHP, Ruby, SQL, and Bash) — `71/71` tasks complete across `feat-01`–`feat-14` (`feat-13` Zig skipped/pending).
-- **Progress**: 71/71 tasks complete (100%). All 13 Go packages, Python Plugin SDK tests, `svcs-hook.test.js` (6/6), `.svcs/bin/svcs.exe` build, and `verify-sdd-integrity.js` pass.
+- **Current Task**: Completed **`feat-15-sync-delete-cleanup`** (`svcs sync` prunes symbols and edges of deleted Git files from `svcs.db`) — `74/74` tasks complete across `feat-01`–`feat-15` (`feat-13` Zig superseded).
+- **Progress**: 74/74 tasks complete (100%). All 13 Go packages, Python Plugin SDK tests, `svcs-hook.test.js` (6/6), `.svcs/bin/svcs.exe` build, and `verify-sdd-integrity.js` pass.
 - **Next Steps**:
   1. Create initial Git commit (`git add` + `git commit`) when ready.
   2. Run `svcs init` and `svcs serve` to dogfood SVCS on its own repository.
