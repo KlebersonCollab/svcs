@@ -383,22 +383,45 @@ func pruneDeletedFile(ctx context.Context, st store.Store, filePath string) (boo
 }
 
 func removeDeletedDiffFiles(ctx context.Context, st store.Store, semanticDiff, repoDir string) error {
-	var diffEntries []struct {
-		Action   string `json:"action"`
-		FilePath string `json:"file_path"`
+	var paths []string
+	var canonical struct {
+		Changes []struct {
+			ChangeType string `json:"change_type"`
+			FilePath   string `json:"file_path"`
+		} `json:"changes"`
 	}
-	if err := json.Unmarshal([]byte(semanticDiff), &diffEntries); err != nil {
-		return nil
+	if err := json.Unmarshal([]byte(semanticDiff), &canonical); err == nil && len(canonical.Changes) > 0 {
+		for _, c := range canonical.Changes {
+			if c.ChangeType == "deleted" && c.FilePath != "" {
+				paths = append(paths, c.FilePath)
+			}
+		}
+	} else {
+		var legacy []struct {
+			Action   string `json:"action"`
+			FilePath string `json:"file_path"`
+		}
+		if err := json.Unmarshal([]byte(semanticDiff), &legacy); err != nil {
+			return nil
+		}
+		for _, entry := range legacy {
+			if entry.Action == "deleted" && entry.FilePath != "" {
+				paths = append(paths, entry.FilePath)
+			}
+		}
 	}
-	for _, entry := range diffEntries {
-		if entry.Action != "deleted" || entry.FilePath == "" {
+
+	seen := make(map[string]bool, len(paths))
+	for _, fp := range paths {
+		if seen[fp] {
 			continue
 		}
-		syms, err := st.ListSymbolsByFile(ctx, entry.FilePath)
+		seen[fp] = true
+		syms, err := st.ListSymbolsByFile(ctx, fp)
 		if err != nil || len(syms) > 0 {
 			continue
 		}
-		target := filepath.Join(repoDir, filepath.FromSlash(entry.FilePath))
+		target := filepath.Join(repoDir, filepath.FromSlash(fp))
 		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
 			return err
 		}

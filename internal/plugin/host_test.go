@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -126,5 +127,46 @@ func TestPluginInvalidTimeout(t *testing.T) {
 	_, err = host.Call(context.Background(), "ping", nil, 0)
 	if !errors.Is(err, ErrInvalidTimeout) {
 		t.Fatalf("expected ErrInvalidTimeout, got %v", err)
+	}
+}
+
+func TestPluginStderrAndRespawnAfterTimeout(t *testing.T) {
+	py := findPython(t)
+	script := `
+import json, sys, time
+for line in sys.stdin:
+    req = json.loads(line)
+    if req.get("method") == "hang":
+        sys.stderr.write("plugin hanging on purpose\n")
+        sys.stderr.flush()
+        time.sleep(5)
+    else:
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": {"ok": True}}) + "\n")
+        sys.stdout.flush()
+`
+	ctx := context.Background()
+	host, err := Start(ctx, py, "-u", "-c", script)
+	if err != nil {
+		t.Fatalf("Start plugin: %v", err)
+	}
+	defer func() { _ = host.Close() }()
+
+	_, err = host.Call(ctx, "hang", nil, 200*time.Millisecond)
+	if !errors.Is(err, ErrPluginTimeout) {
+		t.Fatalf("expected ErrPluginTimeout, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "plugin hanging on purpose") && !strings.Contains(host.Stderr(), "plugin hanging on purpose") {
+		t.Fatalf("expected stderr capture, got err=%v stderr=%q", err, host.Stderr())
+	}
+
+	raw, err := host.Call(ctx, "ping", nil, 2*time.Second)
+	if err != nil {
+		t.Fatalf("expected automatic respawn on subsequent Call, got %v", err)
+	}
+	var res struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil || !res.OK {
+		t.Fatalf("unexpected respawned response: %s (%v)", string(raw), err)
 	}
 }

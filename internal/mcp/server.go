@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kleber/svcs/internal/namespace"
+	"github.com/kleber/svcs/internal/plugin"
 	"github.com/kleber/svcs/internal/store"
 )
 
@@ -49,6 +50,7 @@ type jsonRPCResponse struct {
 // ServerOptions configures optional MCP Server runtime behavior.
 type ServerOptions struct {
 	RepoDir string
+	Plugins map[string]*plugin.Host
 }
 
 // Server dispatches MCP JSON-RPC 2.0 requests over stdio or Streamable HTTP.
@@ -57,6 +59,7 @@ type Server struct {
 	namespaces *namespace.Manager
 	history    HistoryProvider
 	repoDir    string
+	plugins    map[string]*plugin.Host
 	tools      []ToolDefinition
 }
 
@@ -76,6 +79,7 @@ func NewServerWithOptions(st store.Store, mgr *namespace.Manager, hist HistoryPr
 		namespaces: mgr,
 		history:    hist,
 		repoDir:    repoDir,
+		plugins:    opts.Plugins,
 		tools:      defaultTools(),
 	}
 }

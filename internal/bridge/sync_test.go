@@ -315,3 +315,54 @@ func TestSyncProofVerificationStrict(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncRemovesFilesDeletedInCanonicalSemanticDiff(t *testing.T) {
+	ctx := context.Background()
+	dir := initTestGitRepo(t)
+
+	target := filepath.Join(dir, "obsolete.go")
+	if err := os.WriteFile(target, []byte("package main\n\nfunc Obsolete() {}\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile obsolete.go: %v", err)
+	}
+	runGit(t, dir, "add", "obsolete.go")
+	runGit(t, dir, "commit", "-m", "add obsolete")
+
+	if _, err := bridge.Init(ctx, dir, bridge.InitOptions{RequireGit: true}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	st, err := store.OpenSQLite(ctx, filepath.Join(dir, ".svcs", "svcs.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	syms, err := st.ListSymbolsByFile(ctx, "obsolete.go")
+	if err != nil || len(syms) != 1 {
+		_ = st.Close()
+		t.Fatalf("expected 1 symbol in obsolete.go, got %+v (err=%v)", syms, err)
+	}
+	if err := st.DeleteSymbol(ctx, syms[0].ID); err != nil {
+		_ = st.Close()
+		t.Fatalf("DeleteSymbol: %v", err)
+	}
+	if err := st.SaveChangeSet(ctx, store.ChangeSet{
+		ID:                "cs_del_canonical",
+		Intent:            "Delete Obsolete",
+		SemanticDiff:      `{"intent_id":"ns-del","changes":[{"symbol_id":"` + syms[0].ID + `","name":"Obsolete","kind":"function","file_path":"obsolete.go","change_type":"deleted"}]}`,
+		VerificationProof: `{"exit_code":0}`,
+	}); err != nil {
+		_ = st.Close()
+		t.Fatalf("SaveChangeSet: %v", err)
+	}
+	_ = st.Close()
+
+	res, err := bridge.Sync(ctx, dir, bridge.SyncOptions{})
+	if err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	if res.CommittedChangeSets != 1 {
+		t.Fatalf("CommittedChangeSets = %d, want 1", res.CommittedChangeSets)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("expected obsolete.go removed from disk, stat err = %v", err)
+	}
+}

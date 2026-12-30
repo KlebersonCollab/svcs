@@ -112,6 +112,33 @@ func ComputeSemanticDiff(ctx context.Context, mgr *namespace.Manager, intentID s
 		})
 	}
 
+	deletedIDs, err := mgr.ListDeletedSymbolIDs(ctx, intentID)
+	if err != nil {
+		return SemanticDiff{}, err
+	}
+	for _, id := range deletedIDs {
+		before, err := base.GetSymbol(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return SemanticDiff{}, fmt.Errorf("lookup deleted base symbol %s: %w", id, err)
+		}
+		diff.Changes = append(diff.Changes, SymbolDiff{
+			SymbolID:          before.ID,
+			Name:              before.Name,
+			Kind:              before.Kind,
+			FilePath:          before.FilePath,
+			ChangeType:        "deleted",
+			BeforeSignature:   before.Signature,
+			AfterSignature:    "",
+			SignatureChanged:  true,
+			BeforeContentHash: before.ContentHash,
+			AfterContentHash:  "",
+			Summary:           fmt.Sprintf("deleted %s %s in %s", before.Kind, before.Name, before.FilePath),
+		})
+	}
+
 	return diff, nil
 }
 
@@ -180,9 +207,21 @@ func CommitChangeSet(ctx context.Context, mgr *namespace.Manager, intentID strin
 	if err != nil {
 		return store.ChangeSet{}, err
 	}
+	deletedIDs, err := mgr.ListDeletedSymbolIDs(ctx, intentID)
+	if err != nil {
+		return store.ChangeSet{}, err
+	}
 
 	base := mgr.BaseStore()
 	applyAll := func(target store.Store) error {
+		for _, id := range deletedIDs {
+			if err := target.DeleteEdgesFrom(ctx, id); err != nil {
+				return fmt.Errorf("clear edges for deleted %s: %w", id, err)
+			}
+			if err := target.DeleteSymbol(ctx, id); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return fmt.Errorf("delete symbol %s: %w", id, err)
+			}
+		}
 		for _, sym := range overlaySyms {
 			if _, err := target.UpsertSymbol(ctx, sym); err != nil {
 				return fmt.Errorf("apply symbol %s: %w", sym.ID, err)

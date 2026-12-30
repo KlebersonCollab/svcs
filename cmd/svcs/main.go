@@ -20,6 +20,7 @@ import (
 	"github.com/kleber/svcs/internal/bridge"
 	"github.com/kleber/svcs/internal/mcp"
 	"github.com/kleber/svcs/internal/namespace"
+	"github.com/kleber/svcs/internal/plugin"
 	"github.com/kleber/svcs/internal/store"
 	"github.com/kleber/svcs/internal/ui"
 )
@@ -216,8 +217,18 @@ func runServe(args []string, out io.Writer) int {
 	}
 	defer func() { _ = mgr.Close() }()
 
+	plugins := startConfiguredPlugins(ctx, *dataDir)
+	defer func() {
+		for _, host := range plugins {
+			_ = host.Close()
+		}
+	}()
+
 	hist := mcp.NewGraphHistoryProvider(st, filepath.Join(*dataDir, "svcs.db"))
-	srv := mcp.NewServerWithOptions(st, mgr, hist, mcp.ServerOptions{RepoDir: *repoDir})
+	srv := mcp.NewServerWithOptions(st, mgr, hist, mcp.ServerOptions{
+		RepoDir: *repoDir,
+		Plugins: plugins,
+	})
 	if *httpAddr == "" {
 		if err := srv.ServeStdio(ctx, os.Stdin, out); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintf(out, "serve stdio: %v\n", err)
@@ -258,15 +269,43 @@ func runServe(args []string, out io.Writer) int {
 	}
 }
 
-func loadMCPHTTPAddrFromConfig(dataDir string) string {
-	cfgPath := filepath.Join(dataDir, "config.json")
-	raw, err := os.ReadFile(cfgPath)
+func loadConfigFromDataDir(dataDir string) ui.Config {
+	cfg := ui.DefaultConfig()
+	raw, err := os.ReadFile(filepath.Join(dataDir, "config.json"))
 	if err != nil {
-		return ui.DefaultConfig().MCPHTTPAddr
+		return cfg
 	}
-	var cfg ui.Config
-	if err := json.Unmarshal(raw, &cfg); err != nil || cfg.MCPHTTPAddr == "" {
-		return ui.DefaultConfig().MCPHTTPAddr
+	var parsed ui.Config
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return cfg
 	}
-	return cfg.MCPHTTPAddr
+	if parsed.MCPHTTPAddr != "" {
+		cfg.MCPHTTPAddr = parsed.MCPHTTPAddr
+	}
+	cfg.Plugins = parsed.Plugins
+	return cfg
+}
+
+func loadMCPHTTPAddrFromConfig(dataDir string) string {
+	return loadConfigFromDataDir(dataDir).MCPHTTPAddr
+}
+
+func startConfiguredPlugins(ctx context.Context, dataDir string) map[string]*plugin.Host {
+	cfg := loadConfigFromDataDir(dataDir)
+	if len(cfg.Plugins) == 0 {
+		return nil
+	}
+	hosts := make(map[string]*plugin.Host, len(cfg.Plugins))
+	for _, p := range cfg.Plugins {
+		if p.Name == "" || p.Command == "" {
+			continue
+		}
+		host, err := plugin.Start(ctx, p.Command, p.Args...)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "svcs: start plugin %s: %v\n", p.Name, err)
+			continue
+		}
+		hosts[p.Name] = host
+	}
+	return hosts
 }

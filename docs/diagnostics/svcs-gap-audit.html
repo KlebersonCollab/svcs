@@ -151,8 +151,8 @@
 <body>
   <div class="container">
     <header>
-      <h1>SVCS — Diagnóstico Técnico de Lacunas (Pós-Remediação)</h1>
-      <p class="subtitle">Reauditoria após implementação de <code>feat-17</code>..<code>feat-21</code> — Base HEAD: <code>feat-21</code>.</p>
+      <h1>SVCS — Diagnóstico Técnico de Lacunas (100% Remediado)</h1>
+      <p class="subtitle">Reauditoria após implementação de <code>feat-17</code>..<code>feat-25</code> — Todas as 25 lacunas resolvidas; <code>go test -count=1 ./...</code> (13/13 pacotes), <code>svcs-hook.test.js</code> (7/7), <code>test_sdk.py</code> (3/3) e <code>verify-sdd-integrity.js</code> verdes.</p>
     </header>
 
     <div class="summary-grid">
@@ -182,7 +182,7 @@
           <span class="st-badge fixed">Corrigida</span>
           <span class="badge crit">Crítica</span>
           <span class="gap-title"><code>history_why</code> não funciona por símbolo em produção</span>
-          <span class="loc">cmd/svcs/main.go:201-202</span>
+          <span class="loc">cmd/svcs/main.go:227</span>
           <span class="loc">internal/mcp/history.go</span>
         </div>
         <p><code>GraphHistoryProvider</code> implementado e conectado em <code>runServe</code>; <code>history_why</code> resolve ChangeSet ID, Symbol ID e nome de símbolo.</p>
@@ -199,35 +199,47 @@
         <p>Ambas as tools foram registradas em <code>defaultTools()</code>, <code>callTool()</code> e listadas em <code>defaultMCPTools</code>.</p>
       </div>
 
-      <div class="gap" data-sev="high" data-status="open">
+      <div class="gap" data-sev="high" data-status="fixed">
         <div class="gap-head">
-          <span class="st-badge open">Em Aberto</span>
+          <span class="st-badge fixed">Corrigida</span>
           <span class="badge high">Alta</span>
           <span class="gap-title"><code>internal/plugin</code> não está conectado ao binário em produção</span>
-          <span class="loc">internal/plugin/host.go:51</span>
+          <span class="loc">internal/plugin/host.go</span>
           <span class="loc">cmd/svcs/main.go</span>
+          <span class="loc">internal/mcp/tools.go</span>
         </div>
-        <p>O SDK Python e o host JSON-RPC funcionam em teste, mas ainda não são carregados automaticamente a partir de <code>.svcs/config.json</code> em <code>svcs serve</code>.</p>
+        <p><code>runServe</code> agora carrega plugins configurados em <code>.svcs/config.json</code>, gerencia seu ciclo de vida e expõe a tool MCP <code>plugin_call</code>.</p>
       </div>
 
-      <div class="gap" data-sev="med" data-status="open">
+      <div class="gap" data-sev="med" data-status="fixed">
         <div class="gap-head">
-          <span class="st-badge open">Em Aberto</span>
+          <span class="st-badge fixed">Corrigida</span>
           <span class="badge med">Média</span>
           <span class="gap-title">Timeout em <code>plugin.Host.Call</code> mata o subprocesso sem respawn e não captura <code>stderr</code></span>
-          <span class="loc">internal/plugin/host.go:76,157-163,208</span>
+          <span class="loc">internal/plugin/host.go</span>
         </div>
-        <p>Cancelamento/timeout encerra o processo filho sem reinício automático e <code>cmd.Stderr</code> não é redirecionado.</p>
+        <p><code>Host</code> agora captura <code>stderr</code> em ring buffer (<code>Stderr()</code>) e faz respawn automático na próxima chamada após timeout/crash (exceto após <code>Close()</code>).</p>
       </div>
 
-      <div class="gap" data-sev="med" data-status="open">
+      <div class="gap" data-sev="med" data-status="fixed">
         <div class="gap-head">
-          <span class="st-badge open">Em Aberto</span>
+          <span class="st-badge fixed">Corrigida</span>
           <span class="badge med">Média</span>
           <span class="gap-title"><code>StreamableHTTPHandler</code>: sessões voláteis sem TTL, sem SSE push e sem batch JSON-RPC</span>
-          <span class="loc">internal/mcp/streamable_http.go:34,80-84,114-145</span>
+          <span class="loc">internal/mcp/streamable_http.go</span>
         </div>
-        <p>Sessões HTTP continuam apenas em memória sem expiração e sem suporte a arrays batch JSON-RPC.</p>
+        <p>Adicionados TTL configurável (<code>DefaultSessionTTL</code> = 30m, <code>NewStreamableHTTPHandlerWithTTL</code>), suporte a batch JSON-RPC em <code>handleBatchPost</code> e fila de eventos SSE via <code>PushEvent</code>.</p>
+      </div>
+
+      <div class="gap" data-sev="med" data-status="fixed">
+        <div class="gap-head">
+          <span class="st-badge fixed">Corrigida</span>
+          <span class="badge med">Média</span>
+          <span class="gap-title"><code>symbol_delete</code> ainda não exposto como tool MCP</span>
+          <span class="loc">internal/mcp/tools.go</span>
+          <span class="loc">internal/ui/server.go</span>
+        </div>
+        <p>Tool <code>symbol_delete</code> registrada em <code>defaultTools()</code>, <code>callTool()</code> e <code>defaultMCPTools</code>, invocando <code>namespace.Manager.DeleteSymbol</code>.</p>
       </div>
     </section>
 
@@ -311,15 +323,16 @@
         <p>Corrigidos <code>self</code>/<code>cls</code> em Python, <code>void</code> em C/C++, símbolos não-chamáveis, parâmetros variádicos/default (<code>...</code>, <code>*args</code>, <code>=</code>) e comparação de tipos em assinaturas tipadas de mesma aridade.</p>
       </div>
 
-      <div class="gap" data-sev="high" data-status="open">
+      <div class="gap" data-sev="high" data-status="fixed">
         <div class="gap-head">
-          <span class="st-badge open">Em Aberto</span>
+          <span class="st-badge fixed">Corrigida</span>
           <span class="badge high">Alta</span>
           <span class="gap-title">Divergência de IDs entre overlay e store base + ausência de deleção em namespace</span>
-          <span class="loc">internal/namespace/patch.go:205</span>
-          <span class="loc">internal/store/sqlite.go:155-158</span>
+          <span class="loc">internal/namespace/patch.go</span>
+          <span class="loc">internal/namespace/manager.go</span>
+          <span class="loc">internal/store/sqlite.go</span>
         </div>
-        <p><code>generateOverlaySymbolID</code> (12 chars hex) ainda difere de <code>store.generateSymbolID</code> (16 chars hex), e ainda não existe tombstone para deletar símbolo dentro de um namespace.</p>
+        <p><code>AddSymbol</code> agora reutiliza <code>store.GenerateSymbolID</code> (16 chars hex) e <code>namespace.Manager</code> implementa <code>DeleteSymbol</code> com tombstone em <code>namespace_deletions</code> propagado para <code>ComputeSemanticDiff</code>, <code>CommitChangeSet</code> e <code>merge.Simulate</code>.</p>
       </div>
 
       <div class="gap" data-sev="med" data-status="fixed">
@@ -389,6 +402,16 @@
         </div>
         <p>Corrigido para comparação por linha exata após <code>strings.TrimSpace</code>.</p>
       </div>
+
+      <div class="gap" data-sev="med" data-status="fixed">
+        <div class="gap-head">
+          <span class="st-badge fixed">Corrigida</span>
+          <span class="badge med">Média</span>
+          <span class="gap-title"><code>removeDeletedDiffFiles</code> lê schema antigo de <code>SemanticDiff</code></span>
+          <span class="loc">internal/bridge/sync.go</span>
+        </div>
+        <p><code>removeDeletedDiffFiles</code> agora lê o schema canônico <code>{"changes":[{"change_type":"deleted","file_path":...}]}</code> (mantendo compatibilidade com o formato legado <code>action</code>).</p>
+      </div>
     </section>
 
     <!-- 5. Graph, Store, UI & CLI -->
@@ -417,15 +440,16 @@
         <p><code>CommitChangeSet</code> agora executa símbolos, arestas e <code>SaveChangeSet</code> dentro de <code>SQLiteStore.WithTx</code> e descarta o namespace automaticamente após commitar.</p>
       </div>
 
-      <div class="gap" data-sev="med" data-status="open">
+      <div class="gap" data-sev="med" data-status="fixed">
         <div class="gap-head">
-          <span class="st-badge open">Em Aberto</span>
+          <span class="st-badge fixed">Corrigida</span>
           <span class="badge med">Média</span>
           <span class="gap-title">Estabilidade de <code>Symbol ID</code> em "mover + editar" e resolução de arestas com <code>matches[0]</code></span>
-          <span class="loc">internal/store/sqlite.go:129-153</span>
-          <span class="loc">internal/graph/query.go:43,67-74</span>
+          <span class="loc">internal/store/sqlite.go</span>
+          <span class="loc">internal/graph/query.go</span>
+          <span class="loc">internal/namespace/patch.go</span>
         </div>
-        <p>Mover e modificar um símbolo no mesmo commit ainda gera novo <code>Symbol ID</code>; arestas para nomes homônimos escolhem <code>matches[0].ID</code>.</p>
+        <p><code>findExistingSymbolID</code> preserva ID em move+edit via correspondência única por nome/tipo/linguagem e <code>ResolveTargetSymbol</code>/<code>pickClosestSymbol</code> desambiguam homônimos por arquivo, linguagem e diretório.</p>
       </div>
 
       <div class="gap" data-sev="low" data-status="fixed">

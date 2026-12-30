@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kleber/svcs/internal/graph"
 	"github.com/kleber/svcs/internal/merge"
@@ -79,6 +80,18 @@ func defaultTools() []ToolDefinition {
 			},
 		},
 		{
+			Name:        "symbol_delete",
+			Description: "Tombstone/delete a symbol inside an Intent Namespace.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"intent_id": map[string]any{"type": "string"},
+					"symbol_id": map[string]any{"type": "string"},
+				},
+				"required": []string{"intent_id", "symbol_id"},
+			},
+		},
+		{
 			Name:        "merge_simulate",
 			Description: "Dry-run semantic merge between two Intent Namespaces using Optimistic Contract Locking.",
 			InputSchema: map[string]any{
@@ -146,6 +159,20 @@ func defaultTools() []ToolDefinition {
 					"allow_unverified":   map[string]any{"type": "boolean", "default": false},
 				},
 				"required": []string{"intent_id", "intent"},
+			},
+		},
+		{
+			Name:        "plugin_call",
+			Description: "Invoke a JSON-RPC method on a configured external SVCS plugin.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"plugin":          map[string]any{"type": "string", "description": "Configured plugin name"},
+					"method":          map[string]any{"type": "string", "description": "JSON-RPC method name"},
+					"params":          map[string]any{"description": "JSON-RPC method parameters"},
+					"timeout_seconds": map[string]any{"type": "integer", "default": 10},
+				},
+				"required": []string{"plugin", "method"},
 			},
 		},
 	}
@@ -223,6 +250,25 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			return toolErrorResult(err), nil
 		}
 		return toolJSONResult(sym)
+
+	case "symbol_delete":
+		if s.namespaces == nil {
+			return toolErrorResult(errors.New("namespace manager not configured")), nil
+		}
+		var args struct {
+			IntentID string `json:"intent_id"`
+			SymbolID string `json:"symbol_id"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if args.IntentID == "" || args.SymbolID == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required fields: intent_id, symbol_id"}
+		}
+		if err := s.namespaces.DeleteSymbol(ctx, args.IntentID, args.SymbolID); err != nil {
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(map[string]any{"deleted": true, "intent_id": args.IntentID, "symbol_id": args.SymbolID})
 
 	case "merge_simulate":
 		if s.namespaces == nil {
@@ -384,6 +430,37 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			return toolErrorResult(err), nil
 		}
 		return toolJSONResult(cs)
+
+	case "plugin_call":
+		var args struct {
+			Plugin         string `json:"plugin"`
+			Method         string `json:"method"`
+			Params         any    `json:"params"`
+			TimeoutSeconds int    `json:"timeout_seconds"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if args.Plugin == "" || args.Method == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required fields: plugin, method"}
+		}
+		host, ok := s.plugins[args.Plugin]
+		if !ok || host == nil {
+			return toolErrorResult(fmt.Errorf("plugin %q not loaded", args.Plugin)), nil
+		}
+		timeout := 10 * time.Second
+		if args.TimeoutSeconds > 0 {
+			timeout = time.Duration(args.TimeoutSeconds) * time.Second
+		}
+		raw, err := host.Call(ctx, args.Method, args.Params, timeout)
+		if err != nil {
+			return toolErrorResult(err), nil
+		}
+		var parsed any
+		if jsonErr := json.Unmarshal(raw, &parsed); jsonErr == nil {
+			return toolJSONResult(parsed)
+		}
+		return CallToolResult{Content: []ToolContent{{Type: "text", Text: string(raw)}}}, nil
 
 	default:
 		return CallToolResult{}, &RPCError{

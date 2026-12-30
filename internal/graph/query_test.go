@@ -82,3 +82,28 @@ func TestQueryBoundaryChecks(t *testing.T) {
 		t.Fatalf("expected ErrNotFound for missing symbol, got %v", err)
 	}
 }
+
+func TestResolveHomonymousEdgePrefersSameDirectory(t *testing.T) {
+	ctx := context.Background()
+	st := openGraphStore(t)
+
+	if _, err := graph.IndexFile(ctx, st, "alpha/helper.go", []byte("package alpha\n\nfunc Helper() int { return 1 }\n")); err != nil {
+		t.Fatalf("IndexFile alpha/helper.go: %v", err)
+	}
+	bSyms, err := graph.IndexFile(ctx, st, "beta/helper.go", []byte("package beta\n\nfunc Helper() int { return 2 }\n"))
+	if err != nil {
+		t.Fatalf("IndexFile beta/helper.go: %v", err)
+	}
+	callerSyms, err := graph.IndexFile(ctx, st, "beta/caller.go", []byte("package beta\n\nfunc RunBeta() int { return Helper() }\n"))
+	if err != nil {
+		t.Fatalf("IndexFile beta/caller.go: %v", err)
+	}
+
+	edges, err := st.GetEdgesFrom(ctx, callerSyms[0].ID)
+	if err != nil || len(edges) != 1 {
+		t.Fatalf("expected 1 outgoing edge from RunBeta, got %+v (err=%v)", edges, err)
+	}
+	if edges[0].ToID != bSyms[0].ID {
+		t.Fatalf("expected RunBeta in beta/ to resolve Helper to beta/helper.go (%s), got %s", bSyms[0].ID, edges[0].ToID)
+	}
+}

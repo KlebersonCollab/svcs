@@ -57,6 +57,13 @@ CREATE TABLE IF NOT EXISTS namespace_edges (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ns_edges_to ON namespace_edges(intent_id, to_id);
+
+CREATE TABLE IF NOT EXISTS namespace_deletions (
+	intent_id TEXT NOT NULL,
+	symbol_id TEXT NOT NULL,
+	PRIMARY KEY (intent_id, symbol_id),
+	FOREIGN KEY (intent_id) REFERENCES namespaces(intent_id) ON DELETE CASCADE
+);
 `
 
 // Namespace represents an isolated Copy-on-Write Intent Namespace backed by SQLite overlay rows.
@@ -193,6 +200,81 @@ func (m *Manager) Discard(ctx context.Context, intentID string) error {
 	return nil
 }
 
+// DeleteSymbol marks symbolID as deleted inside intentID (tombstone for base symbols, removal for overlay-only symbols).
+func (m *Manager) DeleteSymbol(ctx context.Context, intentID, symbolID string) error {
+	if _, err := m.Get(ctx, intentID); err != nil {
+		return err
+	}
+	if symbolID == "" {
+		return fmt.Errorf("%w: empty symbol id", store.ErrNotFound)
+	}
+	if _, err := m.GetSymbol(ctx, intentID, symbolID); err != nil {
+		return err
+	}
+
+	if _, err := m.db.ExecContext(ctx,
+		`DELETE FROM namespace_edges WHERE intent_id = ? AND (from_id = ? OR to_id = ?)`,
+		intentID, symbolID, symbolID,
+	); err != nil {
+		return fmt.Errorf("delete overlay edges for %s: %w", symbolID, err)
+	}
+	if _, err := m.db.ExecContext(ctx,
+		`DELETE FROM namespace_symbols WHERE intent_id = ? AND id = ?`,
+		intentID, symbolID,
+	); err != nil {
+		return fmt.Errorf("delete overlay symbol %s: %w", symbolID, err)
+	}
+
+	if _, err := m.base.GetSymbol(ctx, symbolID); err == nil {
+		if _, err := m.db.ExecContext(ctx,
+			`INSERT OR IGNORE INTO namespace_deletions (intent_id, symbol_id) VALUES (?, ?)`,
+			intentID, symbolID,
+		); err != nil {
+			return fmt.Errorf("record tombstone for %s: %w", symbolID, err)
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("check base symbol %s: %w", symbolID, err)
+	}
+	return nil
+}
+
+// ListDeletedSymbolIDs returns all base symbol IDs tombstoned inside intentID.
+func (m *Manager) ListDeletedSymbolIDs(ctx context.Context, intentID string) ([]string, error) {
+	if _, err := m.Get(ctx, intentID); err != nil {
+		return nil, err
+	}
+	rows, err := m.db.QueryContext(ctx,
+		`SELECT symbol_id FROM namespace_deletions WHERE intent_id = ? ORDER BY symbol_id ASC`,
+		intentID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list deleted symbols: %w", err)
+	}
+	defer rows.Close()
+
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan deleted symbol id: %w", err)
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+func (m *Manager) isDeletedSymbol(ctx context.Context, intentID, symbolID string) (bool, error) {
+	var count int
+	err := m.db.QueryRowContext(ctx,
+		`SELECT COUNT(1) FROM namespace_deletions WHERE intent_id = ? AND symbol_id = ?`,
+		intentID, symbolID,
+	).Scan(&count)
+	if err != nil {
+		return false, fmt.Errorf("check tombstone %s: %w", symbolID, err)
+	}
+	return count > 0, nil
+}
+
 // GetSymbol resolves symbolID from the namespace overlay first, falling back to the base store.
 func (m *Manager) GetSymbol(ctx context.Context, intentID, symbolID string) (store.Symbol, error) {
 	if _, err := m.Get(ctx, intentID); err != nil {
@@ -200,6 +282,11 @@ func (m *Manager) GetSymbol(ctx context.Context, intentID, symbolID string) (sto
 	}
 	if symbolID == "" {
 		return store.Symbol{}, fmt.Errorf("%w: empty symbol id", store.ErrNotFound)
+	}
+	if deleted, err := m.isDeletedSymbol(ctx, intentID, symbolID); err != nil {
+		return store.Symbol{}, err
+	} else if deleted {
+		return store.Symbol{}, store.ErrNotFound
 	}
 
 	var sym store.Symbol
@@ -259,7 +346,7 @@ func (m *Manager) FindSymbolsByName(ctx context.Context, intentID, name string) 
 		return nil, err
 	}
 	if len(baseSyms) > 0 {
-		// Suppress any base symbol overridden (even if renamed) in this namespace overlay.
+		// Suppress any base symbol overridden (even if renamed) or tombstoned in this namespace overlay.
 		ovIDs, err := m.db.QueryContext(ctx, `SELECT id FROM namespace_symbols WHERE intent_id = ?`, intentID)
 		if err != nil {
 			return nil, fmt.Errorf("list overlay symbol ids: %w", err)
@@ -271,6 +358,14 @@ func (m *Manager) FindSymbolsByName(ctx context.Context, intentID, name string) 
 			}
 		}
 		_ = ovIDs.Close()
+
+		delIDs, err := m.ListDeletedSymbolIDs(ctx, intentID)
+		if err != nil {
+			return nil, err
+		}
+		for _, delID := range delIDs {
+			seen[delID] = true
+		}
 	}
 	for _, sym := range baseSyms {
 		if !seen[sym.ID] {
@@ -391,6 +486,13 @@ func (m *Manager) EffectiveEdgesTo(ctx context.Context, intentID, toID string) (
 	}
 	for _, s := range overlaySyms {
 		overriddenCallers[s.ID] = true
+	}
+	delIDs, err := m.ListDeletedSymbolIDs(ctx, intentID)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range delIDs {
+		overriddenCallers[id] = true
 	}
 
 	seen := make(map[store.Edge]bool)

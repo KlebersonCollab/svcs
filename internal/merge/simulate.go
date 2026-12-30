@@ -52,17 +52,52 @@ func Simulate(ctx context.Context, mgr *namespace.Manager, nsA, nsB string) (Sim
 	if err != nil {
 		return SimulateResult{}, err
 	}
+	delA, err := mgr.ListDeletedSymbolIDs(ctx, nsA)
+	if err != nil {
+		return SimulateResult{}, err
+	}
+	delB, err := mgr.ListDeletedSymbolIDs(ctx, nsB)
+	if err != nil {
+		return SimulateResult{}, err
+	}
 
 	var res SimulateResult
 	mapA := make(map[string]store.Symbol, len(symsA))
+	delMapA := make(map[string]bool, len(delA))
+	delMapB := make(map[string]bool, len(delB))
+	for _, id := range delA {
+		delMapA[id] = true
+	}
+	for _, id := range delB {
+		delMapB[id] = true
+	}
 	combined := make(map[string]store.Symbol, len(symsA)+len(symsB))
 
 	for _, s := range symsA {
 		mapA[s.ID] = s
 		combined[s.ID] = s
+		if delMapB[s.ID] {
+			res.SymbolCollisions = append(res.SymbolCollisions, SymbolCollision{
+				SymbolID:   s.ID,
+				SymbolName: s.Name,
+				FilePath:   s.FilePath,
+				HashA:      s.ContentHash,
+				HashB:      "deleted",
+			})
+		}
 	}
 
 	for _, sB := range symsB {
+		if delMapA[sB.ID] {
+			res.SymbolCollisions = append(res.SymbolCollisions, SymbolCollision{
+				SymbolID:   sB.ID,
+				SymbolName: sB.Name,
+				FilePath:   sB.FilePath,
+				HashA:      "deleted",
+				HashB:      sB.ContentHash,
+			})
+			continue
+		}
 		if sA, exists := mapA[sB.ID]; exists {
 			if sA.ContentHash != sB.ContentHash || normalizeWhitespace(sA.Body) != normalizeWhitespace(sB.Body) {
 				res.SymbolCollisions = append(res.SymbolCollisions, SymbolCollision{

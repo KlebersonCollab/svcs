@@ -2,10 +2,9 @@ package namespace
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/kleber/svcs/internal/parser"
@@ -94,7 +93,7 @@ func (m *Manager) AddSymbol(ctx context.Context, intentID, filePath, code string
 	}
 
 	chosen := parsed.Symbols[0]
-	chosen.ID = generateOverlaySymbolID(chosen)
+	chosen.ID = store.GenerateSymbolID(chosen)
 	if lineOffset > 0 {
 		chosen.StartLine -= lineOffset
 		chosen.EndLine -= lineOffset
@@ -202,11 +201,6 @@ func languageFromPath(filePath string) string {
 	}
 }
 
-func generateOverlaySymbolID(sym store.Symbol) string {
-	h := sha256.Sum256([]byte(sym.FilePath + "\x00" + sym.Kind + "\x00" + sym.Name))
-	return "sym_" + hex.EncodeToString(h[:])[:12]
-}
-
 func (m *Manager) resolveOverlayEdges(ctx context.Context, intentID string, sym store.Symbol, rawEdges []parser.RawEdge) ([]store.Edge, error) {
 	seen := make(map[store.Edge]bool)
 	var out []store.Edge
@@ -221,9 +215,10 @@ func (m *Manager) resolveOverlayEdges(ctx context.Context, intentID string, sym 
 		if len(matches) == 0 {
 			continue
 		}
+		target := pickClosestSymbol(sym, matches)
 		e := store.Edge{
 			FromID: sym.ID,
-			ToID:   matches[0].ID,
+			ToID:   target.ID,
 			Kind:   raw.Kind,
 		}
 		if !seen[e] {
@@ -275,8 +270,54 @@ func (m *Manager) saveOverlaySymbol(ctx context.Context, intentID string, sym st
 		}
 	}
 
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM namespace_deletions WHERE intent_id = ? AND symbol_id = ?`,
+		intentID, sym.ID,
+	); err != nil {
+		return fmt.Errorf("clear tombstone for %s: %w", sym.ID, err)
+	}
+
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit overlay tx: %w", err)
 	}
 	return nil
+}
+
+func pickClosestSymbol(from store.Symbol, matches []store.Symbol) store.Symbol {
+	if len(matches) == 1 {
+		return matches[0]
+	}
+	fromDir := filepath.ToSlash(filepath.Dir(from.FilePath))
+	scored := make([]store.Symbol, len(matches))
+	copy(scored, matches)
+	score := func(m store.Symbol) int {
+		s := 0
+		if m.FilePath == from.FilePath {
+			s += 1000
+		}
+		if m.Language != "" && m.Language == from.Language {
+			s += 200
+		}
+		mDir := filepath.ToSlash(filepath.Dir(m.FilePath))
+		if mDir == fromDir {
+			s += 100
+		} else if fromDir != "." && strings.HasPrefix(mDir, fromDir+"/") {
+			s += 50
+		}
+		return s
+	}
+	sort.Slice(scored, func(i, j int) bool {
+		si, sj := score(scored[i]), score(scored[j])
+		if si != sj {
+			return si > sj
+		}
+		if scored[i].FilePath != scored[j].FilePath {
+			return scored[i].FilePath < scored[j].FilePath
+		}
+		if scored[i].StartLine != scored[j].StartLine {
+			return scored[i].StartLine < scored[j].StartLine
+		}
+		return scored[i].ID < scored[j].ID
+	})
+	return scored[0]
 }

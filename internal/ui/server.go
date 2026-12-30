@@ -25,18 +25,28 @@ var defaultMCPTools = []string{
 	"namespace_list",
 	"namespace_discard",
 	"symbol_patch",
+	"symbol_delete",
 	"merge_simulate",
 	"history_why",
 	"namespace_verify",
 	"namespace_commit",
+	"plugin_call",
+}
+
+// PluginConfig describes an external JSON-RPC stdio plugin configured in .svcs/config.json.
+type PluginConfig struct {
+	Name    string   `json:"name"`
+	Command string   `json:"command"`
+	Args    []string `json:"args,omitempty"`
 }
 
 // Config represents persisted SVCS repository settings in .svcs/config.json.
 type Config struct {
-	GoTestCmd                  string `json:"go_test_cmd"`
-	PythonTestCmd              string `json:"python_test_cmd"`
-	VerificationTimeoutSeconds int    `json:"verification_timeout_seconds"`
-	MCPHTTPAddr                string `json:"mcp_http_addr"`
+	GoTestCmd                  string         `json:"go_test_cmd"`
+	PythonTestCmd              string         `json:"python_test_cmd"`
+	VerificationTimeoutSeconds int            `json:"verification_timeout_seconds"`
+	MCPHTTPAddr                string         `json:"mcp_http_addr"`
+	Plugins                    []PluginConfig `json:"plugins,omitempty"`
 }
 
 func DefaultConfig() Config {

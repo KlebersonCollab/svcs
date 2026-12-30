@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
 
 	"github.com/kleber/svcs/internal/parser"
 	"github.com/kleber/svcs/internal/store"
@@ -34,7 +37,7 @@ func IndexFile(ctx context.Context, st store.Store, filePath string, src []byte)
 
 	activeIDs := make(map[string]bool, len(parsed.Symbols))
 	upserted := make([]store.Symbol, 0, len(parsed.Symbols))
-	byName := make(map[string]string, len(parsed.Symbols))
+	byName := make(map[string]store.Symbol, len(parsed.Symbols))
 
 	for _, sym := range parsed.Symbols {
 		saved, err := st.UpsertSymbol(ctx, sym)
@@ -42,7 +45,7 @@ func IndexFile(ctx context.Context, st store.Store, filePath string, src []byte)
 			return nil, err
 		}
 		activeIDs[saved.ID] = true
-		byName[saved.Name] = saved.ID
+		byName[saved.Name] = saved
 		upserted = append(upserted, saved)
 	}
 
@@ -61,11 +64,14 @@ func IndexFile(ctx context.Context, st store.Store, filePath string, src []byte)
 	}
 
 	for _, raw := range parsed.Edges {
-		fromID := byName[raw.FromName]
-		if fromID == "" {
+		fromSym, ok := byName[raw.FromName]
+		if !ok || fromSym.ID == "" {
 			continue
 		}
-		toID := byName[raw.ToName]
+		toID := ""
+		if localTo, ok := byName[raw.ToName]; ok {
+			toID = localTo.ID
+		}
 		if toID == "" {
 			matches, err := st.FindSymbolsByName(ctx, raw.ToName)
 			if err != nil {
@@ -74,10 +80,10 @@ func IndexFile(ctx context.Context, st store.Store, filePath string, src []byte)
 			if len(matches) == 0 {
 				continue
 			}
-			toID = matches[0].ID
+			toID = ResolveTargetSymbol(fromSym, matches).ID
 		}
 		if err := st.AddEdge(ctx, store.Edge{
-			FromID: fromID,
+			FromID: fromSym.ID,
 			ToID:   toID,
 			Kind:   raw.Kind,
 		}); err != nil {
@@ -86,6 +92,46 @@ func IndexFile(ctx context.Context, st store.Store, filePath string, src []byte)
 	}
 
 	return upserted, nil
+}
+
+// ResolveTargetSymbol disambiguates homonymous target symbols by file, language, directory proximity, and deterministic order.
+func ResolveTargetSymbol(from store.Symbol, matches []store.Symbol) store.Symbol {
+	if len(matches) == 1 {
+		return matches[0]
+	}
+	fromDir := filepath.ToSlash(filepath.Dir(from.FilePath))
+	scored := make([]store.Symbol, len(matches))
+	copy(scored, matches)
+	score := func(m store.Symbol) int {
+		s := 0
+		if m.FilePath == from.FilePath {
+			s += 1000
+		}
+		if m.Language != "" && m.Language == from.Language {
+			s += 200
+		}
+		mDir := filepath.ToSlash(filepath.Dir(m.FilePath))
+		if mDir == fromDir {
+			s += 100
+		} else if fromDir != "." && strings.HasPrefix(mDir, fromDir+"/") {
+			s += 50
+		}
+		return s
+	}
+	sort.Slice(scored, func(i, j int) bool {
+		si, sj := score(scored[i]), score(scored[j])
+		if si != sj {
+			return si > sj
+		}
+		if scored[i].FilePath != scored[j].FilePath {
+			return scored[i].FilePath < scored[j].FilePath
+		}
+		if scored[i].StartLine != scored[j].StartLine {
+			return scored[i].StartLine < scored[j].StartLine
+		}
+		return scored[i].ID < scored[j].ID
+	})
+	return scored[0]
 }
 
 // Query returns the subgraph surrounding symbolOrName up to depth hops (0 <= depth <= MaxQueryDepth).

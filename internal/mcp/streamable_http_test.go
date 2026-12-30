@@ -175,3 +175,80 @@ func TestStreamableHTTPSSEAndSessionDelete(t *testing.T) {
 		t.Fatalf("POST after DELETE status = %d, want 404", afterResp.StatusCode)
 	}
 }
+
+func TestStreamableHTTPBatchTTLAndSSEPush(t *testing.T) {
+	srv, _, _, _ := setupTestServer(t)
+	handler := NewStreamableHTTPHandlerWithTTL(srv, 60*time.Millisecond)
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	mcpURL := ts.URL + "/mcp"
+
+	// 1. Batch JSON-RPC containing initialize + tools/list.
+	batchBody := `[
+		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}},
+		{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+	]`
+	batchResp, err := http.Post(mcpURL, "application/json", strings.NewReader(batchBody))
+	if err != nil {
+		t.Fatalf("POST batch: %v", err)
+	}
+	defer batchResp.Body.Close()
+	if batchResp.StatusCode != http.StatusOK {
+		t.Fatalf("batch status = %d, want 200", batchResp.StatusCode)
+	}
+	sessionID := batchResp.Header.Get(HeaderSessionID)
+	if sessionID == "" {
+		t.Fatalf("missing session id from batch initialize")
+	}
+	rawBatch, _ := io.ReadAll(batchResp.Body)
+	var batchItems []rpcResponse
+	if err := json.Unmarshal(rawBatch, &batchItems); err != nil || len(batchItems) != 2 {
+		t.Fatalf("expected 2 batch responses, got %s (%v)", string(rawBatch), err)
+	}
+
+	// 2. SSE PushEvent delivers data frame over GET /mcp.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	getReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, mcpURL, nil)
+	getReq.Header.Set(HeaderSessionID, sessionID)
+	sseResp, err := http.DefaultClient.Do(getReq)
+	if err != nil {
+		t.Fatalf("GET /mcp: %v", err)
+	}
+	defer sseResp.Body.Close()
+
+	reader := bufio.NewReader(sseResp.Body)
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatalf("read sse comment: %v", err)
+	}
+	if _, err := reader.ReadString('\n'); err != nil {
+		t.Fatalf("read sse blank line: %v", err)
+	}
+
+	if !handler.PushEvent(sessionID, []byte(`{"jsonrpc":"2.0","method":"notifications/updated"}`)) {
+		t.Fatalf("PushEvent returned false for active session")
+	}
+	dataLine, err := reader.ReadString('\n')
+	if err != nil {
+		t.Fatalf("read pushed SSE event: %v", err)
+	}
+	if !strings.HasPrefix(dataLine, "data: ") || !strings.Contains(dataLine, "notifications/updated") {
+		t.Fatalf("unexpected pushed SSE line: %q", dataLine)
+	}
+	cancel()
+
+	// 3. Session expires after TTL.
+	time.Sleep(100 * time.Millisecond)
+	expiredReq, _ := http.NewRequest(http.MethodPost, mcpURL, strings.NewReader(`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`))
+	expiredReq.Header.Set("Content-Type", "application/json")
+	expiredReq.Header.Set(HeaderSessionID, sessionID)
+	expiredResp, err := http.DefaultClient.Do(expiredReq)
+	if err != nil {
+		t.Fatalf("POST expired session: %v", err)
+	}
+	_ = expiredResp.Body.Close()
+	if expiredResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expired session status = %d, want 404", expiredResp.StatusCode)
+	}
+}

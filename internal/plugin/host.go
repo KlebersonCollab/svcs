@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,15 +38,20 @@ type readLine struct {
 
 // Host manages a long-lived JSON-RPC 2.0 stdio plugin subprocess.
 type Host struct {
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	lines    chan readLine
-	nextID   atomic.Int64
-	callMu   sync.Mutex
-	closeMu  sync.Mutex
-	closed   bool
-	waitOnce sync.Once
-	waitErr  error
+	command    string
+	args       []string
+	cmd        *exec.Cmd
+	stdin      io.WriteCloser
+	lines      chan readLine
+	nextID     atomic.Int64
+	callMu     sync.Mutex
+	closeMu    sync.Mutex
+	userClosed bool
+	alive      bool
+	waitOnce   sync.Once
+	waitErr    error
+	stderrMu   sync.Mutex
+	stderrBuf  []string
 }
 
 // Start spawns the plugin subprocess and attaches JSON-RPC stdio pipes.
@@ -54,29 +60,13 @@ func Start(ctx context.Context, command string, args ...string) (*Host, error) {
 		return nil, errors.New("plugin command is required")
 	}
 
-	cmd := exec.Command(command, args...)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, fmt.Errorf("plugin stdin pipe: %w", err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		return nil, fmt.Errorf("plugin stdout pipe: %w", err)
-	}
-
-	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
-		return nil, fmt.Errorf("start plugin %s: %w", command, err)
-	}
-
 	h := &Host{
-		cmd:   cmd,
-		stdin: stdin,
-		lines: make(chan readLine, 1),
+		command: command,
+		args:    append([]string(nil), args...),
 	}
-
-	go h.readLoop(stdout)
+	if err := h.spawn(); err != nil {
+		return nil, err
+	}
 
 	if ctx != nil && ctx.Err() != nil {
 		_ = h.Close()
@@ -85,17 +75,94 @@ func Start(ctx context.Context, command string, args ...string) (*Host, error) {
 	return h, nil
 }
 
-func (h *Host) readLoop(stdout io.Reader) {
-	defer close(h.lines)
+func (h *Host) spawn() error {
+	cmd := exec.Command(h.command, h.args...)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("plugin stdin pipe: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return fmt.Errorf("plugin stdout pipe: %w", err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return fmt.Errorf("plugin stderr pipe: %w", err)
+	}
+
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		return fmt.Errorf("start plugin %s: %w", h.command, err)
+	}
+
+	h.closeMu.Lock()
+	h.cmd = cmd
+	h.stdin = stdin
+	h.lines = make(chan readLine, 1)
+	h.alive = true
+	h.waitOnce = sync.Once{}
+	h.waitErr = nil
+	h.closeMu.Unlock()
+
+	go h.readLoop(stdout, h.lines)
+	go h.readStderrLoop(stderr)
+	return nil
+}
+
+func (h *Host) readLoop(stdout io.Reader, lines chan readLine) {
+	defer close(lines)
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
 		line := append([]byte(nil), scanner.Bytes()...)
-		h.lines <- readLine{data: line}
+		lines <- readLine{data: line}
 	}
 	if err := scanner.Err(); err != nil {
-		h.lines <- readLine{err: err}
+		lines <- readLine{err: err}
 	}
+}
+
+func (h *Host) readStderrLoop(stderr io.Reader) {
+	scanner := bufio.NewScanner(stderr)
+	scanner.Buffer(make([]byte, 0, 16*1024), 256*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		h.stderrMu.Lock()
+		h.stderrBuf = append(h.stderrBuf, line)
+		if len(h.stderrBuf) > 64 {
+			h.stderrBuf = h.stderrBuf[len(h.stderrBuf)-64:]
+		}
+		h.stderrMu.Unlock()
+	}
+}
+
+// Stderr returns the captured recent stderr lines from the plugin subprocess.
+func (h *Host) Stderr() string {
+	h.stderrMu.Lock()
+	defer h.stderrMu.Unlock()
+	return strings.Join(h.stderrBuf, "\n")
+}
+
+func (h *Host) killCurrent() {
+	h.closeMu.Lock()
+	if !h.alive {
+		h.closeMu.Unlock()
+		return
+	}
+	h.alive = false
+	stdin := h.stdin
+	cmd := h.cmd
+	h.closeMu.Unlock()
+
+	if stdin != nil {
+		_ = stdin.Close()
+	}
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+	_ = h.wait()
 }
 
 func (h *Host) wait() error {
@@ -118,10 +185,16 @@ func (h *Host) Call(ctx context.Context, method string, params any, timeout time
 	defer h.callMu.Unlock()
 
 	h.closeMu.Lock()
-	closed := h.closed
+	userClosed := h.userClosed
+	alive := h.alive
 	h.closeMu.Unlock()
-	if closed {
+	if userClosed {
 		return nil, ErrPluginCrashed
+	}
+	if !alive {
+		if err := h.spawn(); err != nil {
+			return nil, fmt.Errorf("%w: respawn failed: %v", ErrPluginCrashed, err)
+		}
 	}
 
 	id := h.nextID.Add(1)
@@ -144,8 +217,8 @@ func (h *Host) Call(ctx context.Context, method string, params any, timeout time
 	payload = append(payload, '\n')
 
 	if _, err := h.stdin.Write(payload); err != nil {
-		_ = h.Close()
-		return nil, fmt.Errorf("%w: write stdin: %v", ErrPluginCrashed, err)
+		h.killCurrent()
+		return nil, h.formatErr(ErrPluginCrashed, fmt.Sprintf("write stdin: %v", err))
 	}
 
 	timer := time.NewTimer(timeout)
@@ -154,21 +227,22 @@ func (h *Host) Call(ctx context.Context, method string, params any, timeout time
 	for {
 		select {
 		case <-ctx.Done():
-			_ = h.Close()
-			return nil, fmt.Errorf("%w: %v", ErrPluginTimeout, ctx.Err())
+			h.killCurrent()
+			return nil, h.formatErr(ErrPluginTimeout, ctx.Err().Error())
 
 		case <-timer.C:
-			_ = h.Close()
-			return nil, fmt.Errorf("%w: exceeded %v", ErrPluginTimeout, timeout)
+			h.killCurrent()
+			return nil, h.formatErr(ErrPluginTimeout, fmt.Sprintf("exceeded %v", timeout))
 
 		case msg, ok := <-h.lines:
 			if !ok {
 				waitErr := h.wait()
-				return nil, fmt.Errorf("%w: %v", ErrPluginCrashed, waitErr)
+				h.killCurrent()
+				return nil, h.formatErr(ErrPluginCrashed, fmt.Sprintf("%v", waitErr))
 			}
 			if msg.err != nil {
-				_ = h.Close()
-				return nil, fmt.Errorf("%w: %v", ErrPluginCrashed, msg.err)
+				h.killCurrent()
+				return nil, h.formatErr(ErrPluginCrashed, msg.err.Error())
 			}
 			if len(msg.data) == 0 {
 				continue
@@ -194,20 +268,23 @@ func (h *Host) Call(ctx context.Context, method string, params any, timeout time
 	}
 }
 
+func (h *Host) formatErr(base error, detail string) error {
+	if tail := strings.TrimSpace(h.Stderr()); tail != "" {
+		return fmt.Errorf("%w: %s (stderr: %s)", base, detail, tail)
+	}
+	return fmt.Errorf("%w: %s", base, detail)
+}
+
 // Close terminates the plugin subprocess and releases its stdio pipes.
 func (h *Host) Close() error {
 	h.closeMu.Lock()
-	if h.closed {
+	if h.userClosed {
 		h.closeMu.Unlock()
 		return nil
 	}
-	h.closed = true
+	h.userClosed = true
 	h.closeMu.Unlock()
 
-	_ = h.stdin.Close()
-	if h.cmd.Process != nil {
-		_ = h.cmd.Process.Kill()
-	}
-	_ = h.wait()
+	h.killCurrent()
 	return nil
 }

@@ -213,3 +213,29 @@ func TestMCPNamespaceListDiscardAndAutoCloseOnCommit(t *testing.T) {
 		t.Fatalf("expected 0 namespaces after commit auto-discard, got %+v", listed)
 	}
 }
+
+func TestMCPSymbolDeleteTool(t *testing.T) {
+	ctx := context.Background()
+	srv, _, mgr, _, calcTax := setupVerifyCommitServer(t)
+
+	if _, err := mgr.Fork(ctx, "ns-del-mcp", "cs-0"); err != nil {
+		t.Fatalf("Fork: %v", err)
+	}
+
+	delReq := `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"symbol_delete","arguments":{"intent_id":"ns-del-mcp","symbol_id":"` + calcTax.ID + `"}}}`
+	var delResp struct {
+		Result mcp.CallToolResult `json:"result"`
+		Error  *mcp.RPCError      `json:"error"`
+	}
+	if err := json.Unmarshal(srv.HandleRaw(ctx, []byte(delReq)), &delResp); err != nil {
+		t.Fatalf("unmarshal symbol_delete: %v", err)
+	}
+	if delResp.Error != nil || delResp.Result.IsError {
+		t.Fatalf("symbol_delete failed: err=%+v res=%+v", delResp.Error, delResp.Result)
+	}
+
+	delIDs, err := mgr.ListDeletedSymbolIDs(ctx, "ns-del-mcp")
+	if err != nil || len(delIDs) != 1 || delIDs[0] != calcTax.ID {
+		t.Fatalf("expected tombstoned %s, got %+v (err=%v)", calcTax.ID, delIDs, err)
+	}
+}

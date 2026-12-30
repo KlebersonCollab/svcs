@@ -359,3 +359,64 @@ func TestNamespaceRenameShadowsOldName(t *testing.T) {
 		t.Fatalf("expected ModernSum in overlay, got %+v (err=%v)", newHits, err)
 	}
 }
+
+func TestOverlayIDMatchesStoreIDAndDeleteTombstone(t *testing.T) {
+	ctx, st, mgr := setupTestEnv(t)
+
+	syms, err := graph.IndexFile(ctx, st, "calc.go", []byte("package calc\n\nfunc TempHelper(x int) int { return x }\n"))
+	if err != nil || len(syms) != 1 {
+		t.Fatalf("IndexFile: %v", err)
+	}
+
+	if _, err := mgr.Fork(ctx, "ns_del", "cs_base"); err != nil {
+		t.Fatalf("Fork: %v", err)
+	}
+
+	added, err := mgr.AddSymbol(ctx, "ns_del", "calc.go", "func AddedFn(y int) int { return y * 2 }\n")
+	if err != nil {
+		t.Fatalf("AddSymbol: %v", err)
+	}
+	wantID := store.GenerateSymbolID(added)
+	if added.ID != wantID {
+		t.Fatalf("overlay ID %q != store.GenerateSymbolID %q", added.ID, wantID)
+	}
+
+	if err := mgr.DeleteSymbol(ctx, "ns_del", syms[0].ID); err != nil {
+		t.Fatalf("DeleteSymbol: %v", err)
+	}
+	if _, err := mgr.GetSymbol(ctx, "ns_del", syms[0].ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for tombstoned symbol, got %v", err)
+	}
+	hits, err := mgr.FindSymbolsByName(ctx, "ns_del", "TempHelper")
+	if err != nil || len(hits) != 0 {
+		t.Fatalf("expected tombstoned TempHelper hidden, got %+v (err=%v)", hits, err)
+	}
+
+	diff, err := graph.ComputeSemanticDiff(ctx, mgr, "ns_del")
+	if err != nil {
+		t.Fatalf("ComputeSemanticDiff: %v", err)
+	}
+	foundDeleted := false
+	for _, c := range diff.Changes {
+		if c.SymbolID == syms[0].ID && c.ChangeType == "deleted" {
+			foundDeleted = true
+		}
+	}
+	if !foundDeleted {
+		t.Fatalf("expected ChangeType=deleted for %s in SemanticDiff: %+v", syms[0].ID, diff.Changes)
+	}
+
+	if _, err := graph.CommitChangeSet(ctx, mgr, "ns_del", graph.ChangeSetOptions{
+		Intent:            "Delete TempHelper and add AddedFn",
+		VerificationProof: `{"exit_code":0}`,
+	}); err != nil {
+		t.Fatalf("CommitChangeSet: %v", err)
+	}
+
+	if _, err := st.GetSymbol(ctx, syms[0].ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expected base symbol deleted after commit, got %v", err)
+	}
+	if _, err := st.GetSymbol(ctx, wantID); err != nil {
+		t.Fatalf("expected AddedFn committed with unified ID %q, got %v", wantID, err)
+	}
+}

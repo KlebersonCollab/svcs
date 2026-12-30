@@ -101,4 +101,22 @@ When the `svcs` MCP server tools (`graph_query`, `namespace_fork`, `symbol_patch
 3. **Contract & Sandbox Verification**: Run `merge_simulate(ns_a, ns_b)` when merging parallel namespaces and `namespace_verify(intent_id)` to obtain a `VerificationProof` before `namespace_commit`.
 4. **Git Sync**: After committing verified `ChangeSet`s in SVCS, run `.\.svcs\bin\svcs.exe sync` (or project to Git) when ready to create clean Git commits.
 
+### SVCS MCP Tool Signatures (Server: `svcs`)
+
+Use `call_mcp_tool` with `ServerName: "svcs"` and the exact parameter schemas below (no schema lookup needed):
+
+| Tool | Required Arguments | Optional Arguments (Defaults) |
+| :--- | :--- | :--- |
+| `graph_query` | `symbol` (string: ID or name) | `depth` (integer, default `1`, `0..10`) |
+| `history_why` | `target` (string: symbol ID/name or ChangeSet ID) | — |
+| `namespace_fork` | `intent_id` (string) | `base_changeset_id` (string) |
+| `namespace_list` | — (`{}`) | — |
+| `namespace_discard` | `intent_id` (string) | — |
+| `symbol_patch` | `intent_id` (string), `symbol_id` (string), `new_code` (string) | — |
+| `symbol_delete` | `intent_id` (string), `symbol_id` (string) | — |
+| `merge_simulate` | `ns_a` (string), `ns_b` (string) | — |
+| `namespace_verify` | `intent_id` (string) | `source_dir` (string), `timeout_seconds` (integer, default `30`) |
+| `namespace_commit` | `intent_id` (string), `intent` (string) | `parent_id` (string), `verification_proof` (string), `allow_unverified` (boolean, default `false`) |
+| `plugin_call` | `plugin` (string), `method` (string) | `params` (any), `timeout_seconds` (integer, default `10`) |
+
 <!-- OVERRIDE:END -->

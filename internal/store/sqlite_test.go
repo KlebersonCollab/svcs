@@ -153,3 +153,37 @@ func TestSQLiteEdgesAndChangeSets(t *testing.T) {
 		t.Fatalf("unexpected ChangeSet: %+v", gotCS)
 	}
 }
+
+func TestMoveAndEditPreservesSymbolID(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+
+	orig, err := st.UpsertSymbol(ctx, store.Symbol{
+		Name:        "UniqueMover",
+		Kind:        "function",
+		Language:    "go",
+		FilePath:    "old_pkg/mover.go",
+		Signature:   "func UniqueMover(x int) int",
+		ContentHash: "hash_before",
+		Body:        "func UniqueMover(x int) int { return x + 1 }",
+	})
+	if err != nil {
+		t.Fatalf("UpsertSymbol(orig): %v", err)
+	}
+
+	moved, err := st.UpsertSymbol(ctx, store.Symbol{
+		Name:        "UniqueMover",
+		Kind:        "function",
+		Language:    "go",
+		FilePath:    "new_pkg/mover.go",
+		Signature:   "func UniqueMover(x int) int",
+		ContentHash: "hash_after_edit",
+		Body:        "func UniqueMover(x int) int { return x + 2 }",
+	})
+	if err != nil {
+		t.Fatalf("UpsertSymbol(moved): %v", err)
+	}
+	if moved.ID != orig.ID {
+		t.Fatalf("expected Symbol ID preserved on move+edit: got %q, want %q", moved.ID, orig.ID)
+	}
+}

@@ -128,7 +128,7 @@ func (s *SQLiteStore) UpsertSymbol(ctx context.Context, sym Symbol) (Symbol, err
 		if existingID != "" {
 			sym.ID = existingID
 		} else {
-			sym.ID = generateSymbolID(sym)
+			sym.ID = GenerateSymbolID(sym)
 		}
 	}
 
@@ -179,10 +179,55 @@ func (s *SQLiteStore) findExistingSymbolID(ctx context.Context, sym Symbol) (str
 			return "", fmt.Errorf("lookup symbol by hash: %w", err)
 		}
 	}
+
+	// Priority 3: Moved across files AND edited (unique Name + Kind + Language + Signature, or unique Name + Kind + Language).
+	if sym.Signature != "" {
+		if uniqueID, ok, err := s.lookupUniqueSymbolID(ctx,
+			`SELECT id FROM symbols WHERE name = ? AND kind = ? AND language = ? AND signature = ? LIMIT 2`,
+			sym.Name, sym.Kind, sym.Language, sym.Signature,
+		); err != nil {
+			return "", err
+		} else if ok {
+			return uniqueID, nil
+		}
+	}
+	if uniqueID, ok, err := s.lookupUniqueSymbolID(ctx,
+		`SELECT id FROM symbols WHERE name = ? AND kind = ? AND language = ? LIMIT 2`,
+		sym.Name, sym.Kind, sym.Language,
+	); err != nil {
+		return "", err
+	} else if ok {
+		return uniqueID, nil
+	}
 	return "", nil
 }
 
-func generateSymbolID(sym Symbol) string {
+func (s *SQLiteStore) lookupUniqueSymbolID(ctx context.Context, query string, args ...any) (string, bool, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return "", false, fmt.Errorf("lookup unique symbol: %w", err)
+	}
+	defer rows.Close()
+
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return "", false, fmt.Errorf("scan symbol id: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return "", false, err
+	}
+	if len(ids) == 1 {
+		return ids[0], true, nil
+	}
+	return "", false, nil
+}
+
+// GenerateSymbolID computes the canonical deterministic Symbol ID for sym.
+func GenerateSymbolID(sym Symbol) string {
 	h := sha256.Sum256([]byte(sym.Language + ":" + sym.FilePath + ":" + sym.Kind + ":" + sym.Name + ":" + sym.Signature))
 	return "sym_" + hex.EncodeToString(h[:8])
 }
