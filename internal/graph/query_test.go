@@ -1,0 +1,84 @@
+package graph_test
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"github.com/kleber/svcs/internal/graph"
+	"github.com/kleber/svcs/internal/store"
+)
+
+func openGraphStore(t *testing.T) store.Store {
+	t.Helper()
+	st, err := store.OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "svcs.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite error = %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+func TestIndexAndQuerySubgraph(t *testing.T) {
+	ctx := context.Background()
+	st := openGraphStore(t)
+
+	goSrc := []byte(`package billing
+
+func CalculateTax(v float64) float64 {
+	return v * 0.1
+}
+
+func Checkout(v float64) float64 {
+	return CalculateTax(v)
+}
+
+func Unrelated() int {
+	return 42
+}
+`)
+	pyTestSrc := []byte(`def test_calculate_tax():
+    assert CalculateTax(100) == 10
+`)
+
+	if _, err := graph.IndexFile(ctx, st, "billing.go", goSrc); err != nil {
+		t.Fatalf("IndexFile(billing.go) error = %v", err)
+	}
+	if _, err := graph.IndexFile(ctx, st, "test_billing.py", pyTestSrc); err != nil {
+		t.Fatalf("IndexFile(test_billing.py) error = %v", err)
+	}
+
+	sub, err := graph.Query(ctx, st, "CalculateTax", 2)
+	if err != nil {
+		t.Fatalf("Query(CalculateTax, 2) error = %v", err)
+	}
+
+	names := make(map[string]bool)
+	for _, s := range sub.Symbols {
+		names[s.Name] = true
+	}
+	for _, want := range []string{"CalculateTax", "Checkout", "test_calculate_tax"} {
+		if !names[want] {
+			t.Fatalf("expected %q in subgraph, got %v", want, names)
+		}
+	}
+	if names["Unrelated"] {
+		t.Fatalf("Unrelated should not be in CalculateTax subgraph")
+	}
+}
+
+func TestQueryBoundaryChecks(t *testing.T) {
+	ctx := context.Background()
+	st := openGraphStore(t)
+
+	if _, err := graph.Query(ctx, st, "CalculateTax", -1); !errors.Is(err, graph.ErrInvalidDepth) {
+		t.Fatalf("expected ErrInvalidDepth for -1, got %v", err)
+	}
+	if _, err := graph.Query(ctx, st, "CalculateTax", 100); !errors.Is(err, graph.ErrInvalidDepth) {
+		t.Fatalf("expected ErrInvalidDepth for 100, got %v", err)
+	}
+	if _, err := graph.Query(ctx, st, "MissingSymbol", 1); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for missing symbol, got %v", err)
+	}
+}

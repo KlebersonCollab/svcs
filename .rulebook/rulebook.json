@@ -1,0 +1,37 @@
+{
+  "permissions": {
+    "autoApprove": false
+  },
+  "features": {
+    "logging": true,
+    "gitHooks": false,
+    "templates": false,
+    "context": false,
+    "health": false,
+    "parallel": false,
+    "smartContinue": false
+  },
+  "mode": "full",
+  "orchestration": "judgment",
+  "outputLanguage": "en",
+  "maxParallelTasks": 1,
+  "timeouts": {
+    "taskExecution": 300000,
+    "cliResponse": 60000,
+    "testRun": 120000
+  },
+  "version": "8.0.0",
+  "languages": [],
+  "modules": [],
+  "modular": true,
+  "rulebookDir": ".rulebook",
+  "gitPushMode": "manual",
+  "agentsMode": "lean",
+  "skills": {
+    "enabled": [
+      "core/karpathy-guidelines",
+      "core/rulebook"
+    ]
+  },
+  "updatedAt": "2026-12-30T02:23:24.380Z"
+}

@@ -1,0 +1,157 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Edit(**/.rulebook/tasks/**)",
+            "command": "bash $CLAUDE_PROJECT_DIR/.claude/hooks/protect-task-scaffolding.sh"
+          },
+          {
+            "type": "command",
+            "if": "Write(**/.rulebook/tasks/**)",
+            "command": "bash $CLAUDE_PROJECT_DIR/.claude/hooks/protect-task-scaffolding.sh"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "C:\\Users\\klebe\\AppData\\Roaming\\npm\\node_modules\\@hivehub\\rulebook\\dist\\cli\\hook-main.js",
+              "session"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "C:\\Users\\klebe\\AppData\\Roaming\\npm\\node_modules\\@hivehub\\rulebook\\dist\\cli\\hook-main.js",
+              "session"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "C:\\Users\\klebe\\AppData\\Roaming\\npm\\node_modules\\@hivehub\\rulebook\\dist\\cli\\hook-main.js",
+              "session"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "C:\\Users\\klebe\\AppData\\Roaming\\npm\\node_modules\\@hivehub\\rulebook\\dist\\cli\\hook-main.js",
+              "session"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "C:\\Users\\klebe\\AppData\\Roaming\\npm\\node_modules\\@hivehub\\rulebook\\dist\\cli\\hook-main.js",
+              "session"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "C:\\Users\\klebe\\AppData\\Roaming\\npm\\node_modules\\@hivehub\\rulebook\\dist\\cli\\hook-main.js",
+              "session"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "C:\\Users\\klebe\\AppData\\Roaming\\npm\\node_modules\\@hivehub\\rulebook\\dist\\cli\\hook-main.js",
+              "session"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Bash(crontab *)",
+      "Bash(at *)",
+      "Bash(batch *)",
+      "Bash(systemctl *.timer*)",
+      "Bash(systemd-run *--on-*)",
+      "Bash(launchctl load *)",
+      "Bash(launchctl bootstrap *)",
+      "Bash(launchctl enable *)",
+      "Bash(launchctl submit *)",
+      "Bash(launchctl kickstart *)",
+      "Bash(schtasks *)",
+      "PowerShell(schtasks *)",
+      "PowerShell(Register-ScheduledTask *)",
+      "PowerShell(New-ScheduledTask *)",
+      "PowerShell(Set-ScheduledTask *)",
+      "PowerShell(Enable-ScheduledTask *)",
+      "PowerShell(Register-ScheduledJob *)",
+      "Edit(//etc/crontab)",
+      "Edit(//etc/cron*/**)",
+      "Edit(//etc/anacrontab)",
+      "Edit(//var/spool/cron/**)",
+      "Edit(//**/LaunchAgents/*.plist)",
+      "Edit(//**/LaunchDaemons/*.plist)",
+      "Edit(//etc/systemd/**/*.timer)",
+      "Edit(//usr/lib/systemd/**/*.timer)",
+      "Edit(~/.config/systemd/user/*.timer)"
+    ]
+  }
+}

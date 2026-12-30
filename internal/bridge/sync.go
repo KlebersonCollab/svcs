@@ -1,0 +1,272 @@
+package bridge
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/kleber/svcs/internal/graph"
+	"github.com/kleber/svcs/internal/parser"
+	"github.com/kleber/svcs/internal/store"
+)
+
+// SyncOptions configures svcs sync behavior.
+type SyncOptions struct {
+	AllowUnverified bool
+}
+
+// SyncResult summarizes bidirectional Git synchronization.
+type SyncResult struct {
+	ReindexedFiles      int
+	CommittedChangeSets int
+	HeadSHA             string
+}
+
+// Sync ingests any external Git HEAD advances into the AST Graph and projects verified SVCS ChangeSets to Git commits.
+func Sync(ctx context.Context, repoDir string, opts SyncOptions) (SyncResult, error) {
+	if !isGitRepo(repoDir) {
+		return SyncResult{}, ErrNotAGitRepo
+	}
+
+	status, err := gitOutput(repoDir, "status", "--porcelain")
+	if err != nil {
+		return SyncResult{}, err
+	}
+	if status != "" {
+		return SyncResult{}, ErrDirtyWorktree
+	}
+
+	state, err := loadBridgeState(repoDir)
+	if err != nil {
+		return SyncResult{}, fmt.Errorf("load bridge state (run svcs init first): %w", err)
+	}
+
+	headSHA, err := gitOutput(repoDir, "rev-parse", "HEAD")
+	if err != nil {
+		return SyncResult{}, err
+	}
+
+	dbPath := filepath.Join(repoDir, ".svcs", "svcs.db")
+	st, err := store.OpenSQLite(ctx, dbPath)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	defer st.Close()
+
+	res := SyncResult{HeadSHA: headSHA}
+
+	if state.LastSyncedSHA != "" && headSHA != state.LastSyncedSHA {
+		changed, err := gitDiffFiles(repoDir, state.LastSyncedSHA, headSHA)
+		if err != nil {
+			return SyncResult{}, err
+		}
+		for _, rel := range changed {
+			full := filepath.Join(repoDir, filepath.FromSlash(rel))
+			src, err := os.ReadFile(full)
+			if err != nil {
+				continue
+			}
+			if _, err := graph.IndexFile(ctx, st, rel, src); err != nil {
+				if errors.Is(err, parser.ErrUnsupportedLanguage) {
+					continue
+				}
+				return SyncResult{}, fmt.Errorf("reindex %s: %w", rel, err)
+			}
+			res.ReindexedFiles++
+		}
+		state.LastSyncedSHA = headSHA
+	}
+
+	pendingCS, err := loadPendingChangeSets(ctx, dbPath, state.LastChangeSetID)
+	if err != nil {
+		return SyncResult{}, err
+	}
+
+	for _, cs := range pendingCS {
+		if !opts.AllowUnverified && !isProofVerified(cs.VerificationProof) {
+			return SyncResult{}, fmt.Errorf("%w: %s", ErrUnverifiedSync, cs.ID)
+		}
+
+		if err := renderStoreFilesToDisk(ctx, st, dbPath, repoDir); err != nil {
+			return SyncResult{}, err
+		}
+
+		if _, err := gitOutput(repoDir, "add", "-A"); err != nil {
+			return SyncResult{}, err
+		}
+		diffStatus, err := gitOutput(repoDir, "status", "--porcelain")
+		if err != nil {
+			return SyncResult{}, err
+		}
+		if diffStatus != "" {
+			msg := formatGitCommitMessage(cs)
+			if _, err := gitOutput(repoDir, "commit", "-m", msg); err != nil {
+				return SyncResult{}, err
+			}
+			res.CommittedChangeSets++
+			newSHA, err := gitOutput(repoDir, "rev-parse", "HEAD")
+			if err == nil {
+				state.LastSyncedSHA = newSHA
+				res.HeadSHA = newSHA
+			}
+		}
+		state.LastChangeSetID = cs.ID
+	}
+
+	if err := saveBridgeState(repoDir, state); err != nil {
+		return SyncResult{}, err
+	}
+	return res, nil
+}
+
+func gitDiffFiles(repoDir, oldSHA, newSHA string) ([]string, error) {
+	out, err := gitOutput(repoDir, "diff", "--name-only", oldSHA, newSHA)
+	if err != nil {
+		return nil, err
+	}
+	if out == "" {
+		return nil, nil
+	}
+	var files []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			files = append(files, line)
+		}
+	}
+	return files, nil
+}
+
+func loadPendingChangeSets(ctx context.Context, dbPath, lastSyncedID string) ([]store.ChangeSet, error) {
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)", filepath.ToSlash(dbPath))
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+
+	rows, err := db.QueryContext(ctx, `
+		SELECT id, parent_id, intent, semantic_diff, verification_proof, created_at
+		FROM changesets ORDER BY rowid ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var all []store.ChangeSet
+	for rows.Next() {
+		var cs store.ChangeSet
+		if err := rows.Scan(&cs.ID, &cs.ParentID, &cs.Intent, &cs.SemanticDiff, &cs.VerificationProof, &cs.CreatedAt); err != nil {
+			return nil, err
+		}
+		all = append(all, cs)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if lastSyncedID == "" {
+		return all, nil
+	}
+	for i, cs := range all {
+		if cs.ID == lastSyncedID {
+			return all[i+1:], nil
+		}
+	}
+	return all, nil
+}
+
+func isProofVerified(proof string) bool {
+	if strings.TrimSpace(proof) == "" {
+		return false
+	}
+	return strings.Contains(proof, "exit_code=0") || strings.Contains(proof, "exit=0")
+}
+
+func renderStoreFilesToDisk(ctx context.Context, st store.Store, dbPath, repoDir string) error {
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)", filepath.ToSlash(dbPath))
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	rows, err := db.QueryContext(ctx, `SELECT DISTINCT file_path FROM symbols`)
+	if err != nil {
+		return err
+	}
+	var filePaths []string
+	for rows.Next() {
+		var fp string
+		if err := rows.Scan(&fp); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		filePaths = append(filePaths, fp)
+	}
+	_ = rows.Close()
+
+	for _, rel := range filePaths {
+		syms, err := st.ListSymbolsByFile(ctx, rel)
+		if err != nil || len(syms) == 0 {
+			continue
+		}
+		sort.Slice(syms, func(i, j int) bool { return syms[i].StartLine < syms[j].StartLine })
+
+		target := filepath.Join(repoDir, filepath.FromSlash(rel))
+		existing, err := os.ReadFile(target)
+		var header string
+		if err == nil {
+			firstLine := syms[0].StartLine
+			if firstLine > 1 {
+				lines := strings.Split(string(existing), "\n")
+				if firstLine-1 <= len(lines) {
+					header = strings.Join(lines[:firstLine-1], "\n")
+				}
+			}
+		} else if syms[0].Language == "go" {
+			header = "package main\n"
+		}
+
+		var out strings.Builder
+		if header != "" {
+			out.WriteString(strings.TrimRight(header, "\n"))
+			out.WriteString("\n\n")
+		}
+		for i, sym := range syms {
+			if i > 0 {
+				out.WriteString("\n\n")
+			}
+			out.WriteString(strings.TrimSpace(sym.Body))
+		}
+		out.WriteString("\n")
+
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, []byte(out.String()), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func formatGitCommitMessage(cs store.ChangeSet) string {
+	firstLine := strings.SplitN(strings.TrimSpace(cs.Intent), "\n", 2)[0]
+	return fmt.Sprintf(
+		"svcs: %s\n\nIntent: %s\nSemantic-Diff: %s\nVerification-Proof: %s\nSVCS-ChangeSet: %s",
+		firstLine,
+		cs.Intent,
+		cs.SemanticDiff,
+		cs.VerificationProof,
+		cs.ID,
+	)
+}

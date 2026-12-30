@@ -1,0 +1,267 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/kleber/svcs/internal/graph"
+	"github.com/kleber/svcs/internal/merge"
+	"github.com/kleber/svcs/internal/namespace"
+	"github.com/kleber/svcs/internal/store"
+)
+
+// HistoryProvider resolves causal history for a symbol or changeset ID.
+type HistoryProvider interface {
+	Why(ctx context.Context, target string) ([]store.ChangeSet, error)
+}
+
+// ToolDefinition describes an MCP tool and its JSON Schema input parameters.
+type ToolDefinition struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+// ToolContent represents a single content block returned by tools/call.
+type ToolContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+// CallToolResult is the MCP tools/call response payload.
+type CallToolResult struct {
+	Content []ToolContent `json:"content"`
+	IsError bool          `json:"isError,omitempty"`
+}
+
+func defaultTools() []ToolDefinition {
+	return []ToolDefinition{
+		{
+			Name:        "graph.query",
+			Description: "Query the AST Graph subgraph surrounding a symbol name or ID.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"symbol": map[string]any{"type": "string", "description": "Symbol ID or name"},
+					"depth":  map[string]any{"type": "integer", "description": "Traversal depth (0..10)", "default": 1},
+				},
+				"required": []string{"symbol"},
+			},
+		},
+		{
+			Name:        "namespace.fork",
+			Description: "Create an isolated Copy-on-Write Intent Namespace.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"intent_id":         map[string]any{"type": "string"},
+					"base_changeset_id": map[string]any{"type": "string"},
+				},
+				"required": []string{"intent_id"},
+			},
+		},
+		{
+			Name:        "symbol.patch",
+			Description: "Validate and apply a semantic symbol patch inside an Intent Namespace.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"intent_id": map[string]any{"type": "string"},
+					"symbol_id": map[string]any{"type": "string"},
+					"new_code":  map[string]any{"type": "string"},
+				},
+				"required": []string{"intent_id", "symbol_id", "new_code"},
+			},
+		},
+		{
+			Name:        "merge.simulate",
+			Description: "Dry-run semantic merge between two Intent Namespaces using Optimistic Contract Locking.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"ns_a": map[string]any{"type": "string"},
+					"ns_b": map[string]any{"type": "string"},
+				},
+				"required": []string{"ns_a", "ns_b"},
+			},
+		},
+		{
+			Name:        "history.why",
+			Description: "Retrieve causal ChangeSet intent and verification proofs for a symbol or changeset.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"target": map[string]any{"type": "string", "description": "Symbol ID, symbol name, or ChangeSet ID"},
+				},
+				"required": []string{"target"},
+			},
+		},
+	}
+}
+
+func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMessage) (CallToolResult, *RPCError) {
+	switch name {
+	case "graph.query":
+		var args struct {
+			Symbol string `json:"symbol"`
+			Depth  *int   `json:"depth"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if args.Symbol == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required field: symbol"}
+		}
+		depth := 1
+		if args.Depth != nil {
+			depth = *args.Depth
+		}
+		sub, err := graph.Query(ctx, s.store, args.Symbol, depth)
+		if err != nil {
+			if errors.Is(err, graph.ErrInvalidDepth) {
+				return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+			}
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(sub)
+
+	case "namespace.fork":
+		if s.namespaces == nil {
+			return toolErrorResult(errors.New("namespace manager not configured")), nil
+		}
+		var args struct {
+			IntentID        string `json:"intent_id"`
+			BaseChangeSetID string `json:"base_changeset_id"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if args.IntentID == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required field: intent_id"}
+		}
+		ns, err := s.namespaces.Fork(ctx, args.IntentID, args.BaseChangeSetID)
+		if err != nil {
+			if errors.Is(err, namespace.ErrInvalidIntentID) {
+				return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+			}
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(ns)
+
+	case "symbol.patch":
+		if s.namespaces == nil {
+			return toolErrorResult(errors.New("namespace manager not configured")), nil
+		}
+		var args struct {
+			IntentID string `json:"intent_id"`
+			SymbolID string `json:"symbol_id"`
+			NewCode  string `json:"new_code"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if args.IntentID == "" || args.SymbolID == "" || args.NewCode == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required fields: intent_id, symbol_id, new_code"}
+		}
+		sym, err := s.namespaces.PatchSymbol(ctx, args.IntentID, args.SymbolID, args.NewCode)
+		if err != nil {
+			if errors.Is(err, namespace.ErrInvalidSymbolPatch) {
+				return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+			}
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(sym)
+
+	case "merge.simulate":
+		if s.namespaces == nil {
+			return toolErrorResult(errors.New("namespace manager not configured")), nil
+		}
+		var args struct {
+			NsA string `json:"ns_a"`
+			NsB string `json:"ns_b"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		if args.NsA == "" || args.NsB == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required fields: ns_a, ns_b"}
+		}
+		res, err := merge.Simulate(ctx, s.namespaces, args.NsA, args.NsB)
+		if err != nil && !errors.Is(err, merge.ErrSymbolCollision) && !errors.Is(err, merge.ErrContractConflict) {
+			return toolErrorResult(err), nil
+		}
+		return toolJSONResult(res)
+
+	case "history.why":
+		var args struct {
+			Target      string `json:"target"`
+			SymbolID    string `json:"symbol_id"`
+			ChangeSetID string `json:"changeset_id"`
+		}
+		if err := decodeToolArgs(rawArgs, &args); err != nil {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: err.Error()}
+		}
+		target := args.Target
+		if target == "" {
+			target = args.SymbolID
+		}
+		if target == "" {
+			target = args.ChangeSetID
+		}
+		if target == "" {
+			return CallToolResult{}, &RPCError{Code: ErrCodeInvalidParams, Message: "missing required field: target"}
+		}
+		var history []store.ChangeSet
+		if s.history != nil {
+			var err error
+			history, err = s.history.Why(ctx, target)
+			if err != nil {
+				return toolErrorResult(err), nil
+			}
+		} else if s.store != nil {
+			cs, err := s.store.GetChangeSet(ctx, target)
+			if err != nil {
+				return toolErrorResult(err), nil
+			}
+			history = []store.ChangeSet{cs}
+		} else {
+			return toolErrorResult(errors.New("history provider not configured")), nil
+		}
+		return toolJSONResult(history)
+
+	default:
+		return CallToolResult{}, &RPCError{
+			Code:    ErrCodeMethodNotFound,
+			Message: fmt.Sprintf("unknown tool: %s", name),
+		}
+	}
+}
+
+func decodeToolArgs(raw json.RawMessage, dst any) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return fmt.Errorf("invalid tool arguments: %w", err)
+	}
+	return nil
+}
+
+func toolJSONResult(v any) (CallToolResult, *RPCError) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return CallToolResult{}, &RPCError{Code: ErrCodeInternal, Message: err.Error()}
+	}
+	return CallToolResult{
+		Content: []ToolContent{{Type: "text", Text: string(b)}},
+	}, nil
+}
+
+func toolErrorResult(err error) CallToolResult {
+	return CallToolResult{
+		Content: []ToolContent{{Type: "text", Text: err.Error()}},
+		IsError: true,
+	}
+}

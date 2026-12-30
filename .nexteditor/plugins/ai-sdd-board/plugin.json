@@ -1,0 +1,7 @@
+{
+  "id": "ai-sdd-board",
+  "name": "AI-SDD Board",
+  "description": "Live SDD overview, ADRs, features, tasks, and integrity checks for .specs and .agents",
+  "version": "0.2.0",
+  "entry": "main.py"
+}

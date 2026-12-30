@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SVCS Cockpit — Semantic VCS</title>
+  <style>
+    :root {
+      --bg: #08090a;
+      --s1: #111214;
+      --s2: #18191c;
+      --border: #26282d;
+      --ink: #f7f8f8;
+      --muted: #8a8f98;
+      --accent: #5e6ad2;
+      --ok: #3fcf8e;
+      --warn: #f5a623;
+      --cyan: #26b5ce;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 14px 24px; background: var(--s1); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 10; }
+    .brand { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 10px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+    .metrics { display: flex; gap: 18px; font-size: 13px; color: var(--muted); }
+    .metrics strong { color: var(--ink); }
+    main { max-width: 1280px; margin: 0 auto; padding: 20px 24px; display: grid; gap: 20px; }
+    .tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+    .tab { background: var(--s1); color: var(--muted); border: 1px solid var(--border); padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+    .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .panel { display: none; gap: 14px; }
+    .panel.active { display: grid; }
+    .card { background: var(--s1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; }
+    code { font-family: ui-monospace, monospace; font-size: 12px; color: var(--cyan); }
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; background: var(--s2); border: 1px solid var(--border); }
+    .pill.ok { color: var(--ok); border-color: rgba(63,207,142,0.4); }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+    label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+    input { background: var(--s2); border: 1px solid var(--border); color: var(--ink); padding: 8px 10px; border-radius: 6px; font-size: 13px; }
+    button.save { background: var(--accent); color: #fff; border: 0; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 13px; width: fit-content; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="dot"></span><span>SVCS Cockpit</span></div>
+    <div class="metrics" id="metrics">Loading...</div>
+  </header>
+  <main>
+    <div class="tabs">
+      <button class="tab active" onclick="showTab('graph', this)">AST Graph</button>
+      <button class="tab" onclick="showTab('namespaces', this)">Intent Namespaces</button>
+      <button class="tab" onclick="showTab('changesets', this)">ChangeSets &amp; Proofs</button>
+      <button class="tab" onclick="showTab('mcp', this)">MCP &amp; Config</button>
+    </div>
+
+    <section id="tab-graph" class="panel active card">
+      <table><thead><tr><th>Symbol</th><th>Kind</th><th>Lang</th><th>File</th><th>Signature</th></tr></thead><tbody id="tbl-graph"></tbody></table>
+    </section>
+
+    <section id="tab-namespaces" class="panel card">
+      <table><thead><tr><th>Intent ID</th><th>Base</th><th>Created</th><th>Overlay Symbols</th></tr></thead><tbody id="tbl-ns"></tbody></table>
+    </section>
+
+    <section id="tab-changesets" class="panel card">
+      <table><thead><tr><th>ID</th><th>Intent</th><th>Semantic Diff</th><th>Verification Proof</th></tr></thead><tbody id="tbl-cs"></tbody></table>
+    </section>
+
+    <section id="tab-mcp" class="panel">
+      <div class="card">
+        <h3 style="margin-top:0;font-size:14px;">MCP Daemon Tools (stdio &amp; Streamable HTTP /mcp)</h3>
+        <div id="mcp-tools" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0;font-size:14px;">Repository Configuration (.svcs/config.json)</h3>
+        <form onsubmit="saveConfig(event)" class="form-grid">
+          <label>Go Test Command <input id="cfg-go" /></label>
+          <label>Python Test Command <input id="cfg-py" /></label>
+          <label>Verification Timeout (s) <input id="cfg-timeout" type="number" min="1" /></label>
+          <label>MCP HTTP Address <input id="cfg-mcp" /></label>
+          <div style="grid-column:1/-1;display:flex;align-items:center;gap:12px;">
+            <button class="save" type="submit">Save Config</button>
+            <span id="cfg-msg" style="font-size:12px;color:var(--muted);"></span>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+    function showTab(name, btn) {
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      document.getElementById('tab-' + name).classList.add('active');
+      btn.classList.add('active');
+    }
+    async function loadAll() {
+      const [st, gr, ns, cs, cfg] = await Promise.all([
+        fetch('/api/status').then(r => r.json()),
+        fetch('/api/graph').then(r => r.json()),
+        fetch('/api/namespaces').then(r => r.json()),
+        fetch('/api/changesets').then(r => r.json()),
+        fetch('/api/config').then(r => r.json()),
+      ]);
+      document.getElementById('metrics').innerHTML =
+        `<span>Symbols: <strong>${st.symbol_count}</strong></span>` +
+        `<span>Edges: <strong>${st.edge_count}</strong></span>` +
+        `<span>Namespaces: <strong>${st.namespace_count}</strong></span>` +
+        `<span>ChangeSets: <strong>${st.changeset_count}</strong></span>` +
+        `<span>Git HEAD: <strong>${esc((st.git_head || 'none').slice(0, 7))}</strong></span>`;
+
+      document.getElementById('tbl-graph').innerHTML = (gr.symbols || []).map(s =>
+        `<tr><td><strong>${esc(s.Name)}</strong><br><code>${esc(s.ID)}</code></td><td><span class="pill">${esc(s.Kind)}</span></td><td>${esc(s.Language)}</td><td>${esc(s.FilePath)}:${s.StartLine}</td><td><code>${esc(s.Signature)}</code></td></tr>`
+      ).join('') || '<tr><td colspan="5">No symbols indexed yet. Run <code>svcs init</code>.</td></tr>';
+
+      document.getElementById('tbl-ns').innerHTML = (ns.namespaces || []).map(n =>
+        `<tr><td><strong>${esc(n.intent_id)}</strong></td><td><code>${esc(n.base_changeset)}</code></td><td>${esc(n.created_at)}</td><td>${n.overlay_count}</td></tr>`
+      ).join('') || '<tr><td colspan="4">No active Intent Namespaces.</td></tr>';
+
+      document.getElementById('tbl-cs').innerHTML = (cs.changesets || []).map(c =>
+        `<tr><td><code>${esc(c.ID)}</code></td><td>${esc(c.Intent)}</td><td>${esc(c.SemanticDiff)}</td><td><span class="pill ok">${esc(c.VerificationProof)}</span></td></tr>`
+      ).join('') || '<tr><td colspan="4">No ChangeSets recorded yet.</td></tr>';
+
+      document.getElementById('mcp-tools').innerHTML = (st.mcp_tools || []).map(t => `<span class="pill ok">${esc(t)}</span>`).join('');
+      document.getElementById('cfg-go').value = cfg.go_test_cmd || '';
+      document.getElementById('cfg-py').value = cfg.python_test_cmd || '';
+      document.getElementById('cfg-timeout').value = cfg.verification_timeout_seconds || 30;
+      document.getElementById('cfg-mcp').value = cfg.mcp_http_addr || '';
+    }
+    async function saveConfig(e) {
+      e.preventDefault();
+      const body = {
+        go_test_cmd: document.getElementById('cfg-go').value,
+        python_test_cmd: document.getElementById('cfg-py').value,
+        verification_timeout_seconds: Number(document.getElementById('cfg-timeout').value),
+        mcp_http_addr: document.getElementById('cfg-mcp').value,
+      };
+      const res = await fetch('/api/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body) });
+      document.getElementById('cfg-msg').textContent = res.ok ? 'Saved.' : ('Error: ' + await res.text());
+    }
+    loadAll();
+    setInterval(loadAll, 5000);
+  </script>
+</body>
+</html>

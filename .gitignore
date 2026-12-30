@@ -1,0 +1,52 @@
+# Rulebook - ignore runtime data, keep specs, tasks and project memory
+/.rulebook/*
+!/.rulebook/specs/
+!/.rulebook/tasks/
+!/.rulebook/archive/
+!/.rulebook/decisions/
+!/.rulebook/knowledge/
+!/.rulebook/learnings/
+!/.rulebook/changes/
+!/.rulebook/rulebook.json
+/.rulebook/tasks/README.md
+/.claude/worktrees/
+
+# Patterns added by @hivellm/rulebook
+# Added at: 2026-12-30T02:23:24.434Z
+
+*.log
+*.swo
+*.swp
+*~
+.DS_Store
+.cache/
+.env
+.env.*.local
+.env.local
+.idea/
+.vscode/
+Thumbs.db
+logs/
+temp/
+tmp/
+
+CLAUDE.local.md
+.rulebook/backup/
+
+# SVCS runtime & local database
+.svcs/
+*.db
+*.db-wal
+*.db-shm
+
+# Go build & test artifacts
+svcs
+svcs.exe
+*.exe
+*.test
+*.out
+
+# Python cache & test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
