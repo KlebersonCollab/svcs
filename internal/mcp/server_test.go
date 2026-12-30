@@ -14,7 +14,7 @@ import (
 	"github.com/kleber/svcs/internal/store"
 )
 
-type stubHistoryProvider struct {
+stubHistoryProvider struct {
 	records map[string][]store.ChangeSet
 }
 
@@ -25,14 +25,14 @@ func (s *stubHistoryProvider) Why(_ context.Context, target string) ([]store.Cha
 	return nil, store.ErrNotFound
 }
 
-type rpcRequest struct {
+rpcRequest struct {
 	JSONRPC string `json:"jsonrpc"`
 	ID      any    `json:"id,omitempty"`
 	Method  string `json:"method"`
 	Params  any    `json:"params,omitempty"`
 }
 
-type rpcResponse struct {
+rpcResponse struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      any             `json:"id"`
 	Result  json.RawMessage `json:"result,omitempty"`

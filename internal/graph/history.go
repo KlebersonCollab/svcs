@@ -10,7 +10,7 @@ import (
 )
 
 // HistoryEntry represents a historical ChangeSet that touched a queried symbol.
-type HistoryEntry struct {
+HistoryEntry struct {
 	ChangeSetID       string
 	ParentID          string
 	Intent            string

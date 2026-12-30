@@ -22,7 +22,7 @@ var (
 )
 
 // SymbolDiff captures the structural AST/signature delta for a single Symbol.
-type SymbolDiff struct {
+SymbolDiff struct {
 	SymbolID          string `json:"symbol_id"`
 	Name              string `json:"name"`
 	Kind              string `json:"kind"`
@@ -37,13 +37,13 @@ type SymbolDiff struct {
 }
 
 // SemanticDiff aggregates all symbol-level AST deltas for an Intent Namespace.
-type SemanticDiff struct {
+SemanticDiff struct {
 	IntentID string       `json:"intent_id"`
 	Changes  []SymbolDiff `json:"changes"`
 }
 
 // ChangeSetOptions configures 3-block ChangeSet construction and validation.
-type ChangeSetOptions struct {
+ChangeSetOptions struct {
 	ParentID          string
 	Intent            string
 	VerificationProof string

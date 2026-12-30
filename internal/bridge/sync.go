@@ -21,12 +21,12 @@ import (
 )
 
 // SyncOptions configures svcs sync behavior.
-type SyncOptions struct {
+SyncOptions struct {
 	AllowUnverified bool
 }
 
 // SyncResult summarizes bidirectional Git synchronization.
-type SyncResult struct {
+SyncResult struct {
 	ReindexedFiles      int
 	CommittedChangeSets int
 	HeadSHA             string

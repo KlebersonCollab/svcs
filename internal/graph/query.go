@@ -17,7 +17,7 @@ const MaxQueryDepth = 10
 var ErrInvalidDepth = errors.New("invalid query depth")
 
 // Subgraph contains the symbols and edges reachable within N hops of a target symbol.
-type Subgraph struct {
+Subgraph struct {
 	RootIDs []string
 	Symbols []store.Symbol
 	Edges   []store.Edge

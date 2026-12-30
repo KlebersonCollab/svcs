@@ -19,7 +19,7 @@ const (
 	DefaultSessionTTL = 30 * time.Minute
 )
 
-type streamSession struct {
+streamSession struct {
 	id       string
 	lastSeen time.Time
 	events   chan []byte
@@ -34,7 +34,7 @@ func (s *streamSession) close() {
 }
 
 // StreamableHTTPHandler implements the MCP 2025-03-26 Streamable HTTP transport on /mcp.
-type StreamableHTTPHandler struct {
+StreamableHTTPHandler struct {
 	server   *Server
 	ttl      time.Duration
 	now      func() time.Time

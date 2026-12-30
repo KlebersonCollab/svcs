@@ -21,7 +21,7 @@ var (
 )
 
 // RPCError represents a JSON-RPC 2.0 error returned by a plugin subprocess.
-type RPCError struct {
+RPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Data    any    `json:"data,omitempty"`
@@ -31,13 +31,13 @@ func (e *RPCError) Error() string {
 	return fmt.Sprintf("plugin rpc error (%d): %s", e.Code, e.Message)
 }
 
-type readLine struct {
+readLine struct {
 	data []byte
 	err  error
 }
 
 // Host manages a long-lived JSON-RPC 2.0 stdio plugin subprocess.
-type Host struct {
+Host struct {
 	command    string
 	args       []string
 	cmd        *exec.Cmd

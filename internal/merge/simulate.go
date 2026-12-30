@@ -13,7 +13,7 @@ import (
 var ErrSymbolCollision = errors.New("symbol collision")
 
 // SymbolCollision records a conflicting edit to the same Symbol ID across two namespaces.
-type SymbolCollision struct {
+SymbolCollision struct {
 	SymbolID   string
 	SymbolName string
 	FilePath   string
@@ -22,7 +22,7 @@ type SymbolCollision struct {
 }
 
 // SimulateResult captures the outcome of merging two Intent Namespaces.
-type SimulateResult struct {
+SimulateResult struct {
 	Conflict          bool
 	SymbolCollisions  []SymbolCollision
 	ContractConflicts []ContractConflict

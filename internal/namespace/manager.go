@@ -67,14 +67,14 @@ CREATE TABLE IF NOT EXISTS namespace_deletions (
 `
 
 // Namespace represents an isolated Copy-on-Write Intent Namespace backed by SQLite overlay rows.
-type Namespace struct {
+Namespace struct {
 	IntentID        string
 	BaseChangeSetID string
 	CreatedAt       string
 }
 
 // Manager manages Copy-on-Write Intent Namespaces over a base store.Store.
-type Manager struct {
+Manager struct {
 	db   *sql.DB
 	base store.Store
 }

@@ -26,19 +26,19 @@ var (
 const bridgeStateFile = "bridge_state.json"
 
 // InitOptions configures svcs init behavior.
-type InitOptions struct {
+InitOptions struct {
 	RequireGit bool
 	NoHooks    bool
 }
 
 // InitResult summarizes the outcome of svcs init.
-type InitResult struct {
+InitResult struct {
 	HeadSHA        string
 	IndexedFiles   int
 	IndexedSymbols int
 }
 
-type bridgeState struct {
+bridgeState struct {
 	LastSyncedSHA     string `json:"last_synced_sha"`
 	LastChangeSetID   string `json:"last_changeset_id,omitempty"`
 }
