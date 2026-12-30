@@ -94,6 +94,21 @@ func Sync(ctx context.Context, repoDir string, opts SyncOptions) (SyncResult, er
 			}
 			res.ReindexedFiles++
 		}
+		revListOut, err := gitOutput(repoDir, "rev-list", "--reverse", state.LastSyncedSHA+".."+headSHA)
+		if err != nil {
+			return SyncResult{}, err
+		}
+		if revListOut != "" {
+			for _, line := range strings.Split(revListOut, "\n") {
+				sha := strings.TrimSpace(line)
+				if sha == "" {
+					continue
+				}
+				if _, err := ingestGitCommitChangeSet(ctx, st, repoDir, sha); err != nil {
+					return SyncResult{}, fmt.Errorf("ingest git commit %s: %w", sha, err)
+				}
+			}
+		}
 		state.LastSyncedSHA = headSHA
 	}
 
@@ -178,7 +193,9 @@ func loadPendingChangeSets(ctx context.Context, dbPath, lastSyncedID string) ([]
 
 	rows, err := db.QueryContext(ctx, `
 		SELECT id, parent_id, intent, semantic_diff, verification_proof, created_at
-		FROM changesets ORDER BY rowid ASC
+		FROM changesets
+		WHERE id NOT LIKE 'git-%'
+		ORDER BY rowid ASC
 	`)
 	if err != nil {
 		return nil, err

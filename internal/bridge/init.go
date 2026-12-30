@@ -27,15 +27,18 @@ const bridgeStateFile = "bridge_state.json"
 
 // InitOptions configures svcs init behavior.
 type InitOptions struct {
-	RequireGit bool
-	NoHooks    bool
+	RequireGit      bool
+	NoHooks         bool
+	BackfillHistory bool
+	BackfillLimit   int
 }
 
 // InitResult summarizes the outcome of svcs init.
 type InitResult struct {
-	HeadSHA        string
-	IndexedFiles   int
-	IndexedSymbols int
+	HeadSHA              string
+	IndexedFiles         int
+	IndexedSymbols       int
+	BackfilledChangeSets int
 }
 
 type bridgeState struct {
@@ -99,6 +102,13 @@ func Init(ctx context.Context, repoDir string, opts InitOptions) (InitResult, er
 
 	if err := pruneStaleFilesOnInit(ctx, st, dbPath, files); err != nil {
 		return InitResult{}, err
+	}
+	if isGit && opts.BackfillHistory {
+		bfRes, err := backfillGitHistoryWithStore(ctx, st, repoDir, BackfillOptions{Limit: opts.BackfillLimit})
+		if err != nil {
+			return InitResult{}, err
+		}
+		res.BackfilledChangeSets = bfRes.ChangeSetsCreated
 	}
 	state, err := loadBridgeState(repoDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
